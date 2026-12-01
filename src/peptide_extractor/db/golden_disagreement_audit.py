@@ -17,6 +17,7 @@ class AuditType(str, Enum):
 
     FIELD_MISMATCH = "field_mismatch"
     LLM_ONLY_ENTRY = "llm_only_entry"
+    MANUAL_ONLY_ENTRY = "manual_only_entry"
 
 
 class DisagreementVerdict(str, Enum):
@@ -27,6 +28,8 @@ class DisagreementVerdict(str, Enum):
     EQUIVALENT_NORMALIZATION = "equivalent_normalization"
     VALID_UNCURATED_IN_GOLDEN = "valid_uncurated_in_golden"
     HALLUCINATED_OR_OUT_OF_SCOPE = "hallucinated_or_out_of_scope"
+    GOLDEN_WRONG_OR_UNSUPPORTED = "golden_wrong_or_unsupported"
+    GOLDEN_CORRECT_LLM_MISSED = "golden_correct_llm_missed"
     AMBIGUOUS_NEEDS_HUMAN = "ambiguous_needs_human"
 
 

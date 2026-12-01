@@ -633,4 +633,182 @@ def test_pdf_figure_cropping_and_image_node_blocks():
     assert appendix[2]["type"] == "image_url"
 
 
+def test_to_llm_blocks_can_include_table_text_when_image_attached():
+    from io import BytesIO
+    from PIL import Image
+    from peptide_extractor.parsers import to_llm_blocks
+
+    root = parse_xml(SAMPLE_JATS_XML)
+    root = add_sentences(root)
+    buf = BytesIO()
+    Image.new("RGB", (100, 50), color="#FFFFFF").save(buf, format="PNG")
+    tbl = get_node_by_id(root, "sec-1/table-0")
+    assert isinstance(tbl, TableNode)
+    tbl.image_bytes = buf.getvalue()
+
+    blocks = to_llm_blocks(
+        root,
+        layout="interleaved",
+        tables_as_images=True,
+        include_table_text_when_image=True,
+    )
+    assert blocks[0]["type"] == "text"
+    assert "Columns: Peptide | Solvent | Morphology" in blocks[0]["text"]
+    assert "[sec-1/table-0/row-0] FF | Water | nanotube" in blocks[0]["text"]
+    assert ">>> [TABLE IMAGE ATTACHED: sec-1/table-0] <<<" in blocks[0]["text"]
+    assert blocks[1]["type"] == "image_url"
+
+
+def test_parse_xml_handles_lists_opt_in_front_and_caches_spacy():
+    from peptide_extractor.parsers import _get_spacy_nlp
+
+    xml_with_list = """<?xml version="1.0" encoding="UTF-8"?>
+    <article>
+      <front>
+        <article-meta>
+          <title-group><article-title>Hydrogelation of FF</article-title></title-group>
+          <abstract><p>Short peptides form hydrogels.</p></abstract>
+        </article-meta>
+      </front>
+      <body>
+        <sec>
+          <title>Methods</title>
+          <p>Peptides were dissolved in water.</p>
+          <list list-type="bullet">
+            <list-item><p>Condition A: 5 mg/ml at pH 7.0.</p></list-item>
+            <list-item>Condition B: 10 mg/ml at pH 4.0.</list-item>
+          </list>
+        </sec>
+      </body>
+    </article>
+    """
+    # Default preserves body sec-0 / p-0 IDs
+    root_default = parse_xml(xml_with_list)
+    assert len(root_default.children) == 1
+    sec0 = root_default.children[0]
+    assert sec0.id == "sec-0"
+    assert len(sec0.children) == 3
+    assert sec0.children[0].id == "sec-0/p-0"
+    assert sec0.children[1].id == "sec-0/p-1"
+    assert "Condition A: 5 mg/ml" in sec0.children[1].content
+    assert sec0.children[2].id == "sec-0/p-2"
+    assert "Condition B: 10 mg/ml" in sec0.children[2].content
+
+    # Opt-in include_front adds front section without shifting sec-0
+    root_with_front = parse_xml(xml_with_list, include_front=True)
+    assert len(root_with_front.children) == 2
+    assert root_with_front.children[0].id == "front"
+    assert "Hydrogelation of FF" in root_with_front.children[0].children[0].content
+    assert root_with_front.children[1].id == "sec-0"
+
+    # spaCy model loader is cached
+    nlp1 = _get_spacy_nlp()
+    nlp2 = _get_spacy_nlp()
+    assert nlp1 is nlp2
+
+
+def test_crop_tables_from_pdf_bounds_y1_and_supports_caption_fallback():
+    import sys
+    import types
+    from io import BytesIO
+    from PIL import Image
+    from peptide_extractor.table_renderer import crop_tables_from_pdf
+
+    tei_with_coords = """<?xml version="1.0" encoding="UTF-8"?>
+    <TEI xmlns="http://www.tei-c.org/ns/1.0">
+      <text><body><div n="1"><head>Results</head>
+        <figure type="table" coords="1,40.0,100.0,300.0,150.0">
+          <head>Table 1: Bounded Table</head>
+          <table><row><cell>A</cell><cell>B</cell></row></table>
+        </figure>
+      </div></body></text>
+    </TEI>
+    """
+    root = parse_xml(tei_with_coords)
+    tbl = root.children[0].children[0]
+    assert isinstance(tbl, TableNode)
+
+    buf = BytesIO()
+    Image.new("RGB", (120, 60), color="#123456").save(buf, format="PNG")
+    fake_png = buf.getvalue()
+
+    captured_clips = []
+
+    class FakePixmap:
+        def tobytes(self, fmt: str) -> bytes:
+            return fake_png
+
+    class FakeRect:
+        def __init__(self, x0, y0, x1, y1):
+            self.x0, self.y0, self.x1, self.y1 = x0, y0, x1, y1
+
+    class FakePage:
+        rect = FakeRect(0.0, 0.0, 600.0, 800.0)
+
+        def get_pixmap(self, clip=None, dpi=200):
+            captured_clips.append(clip)
+            return FakePixmap()
+
+    class FakeDoc:
+        def __len__(self):
+            return 1
+
+        def __getitem__(self, idx):
+            return FakePage()
+
+        def close(self):
+            pass
+
+    fake_fitz = types.SimpleNamespace(
+        open=lambda **kwargs: FakeDoc(),
+        Rect=FakeRect,
+    )
+
+    with patch.dict(sys.modules, {"fitz": fake_fitz}):
+        cropped = crop_tables_from_pdf(root, b"%PDF-1.4 fake", padding=8.0)
+
+    assert cropped == 1
+    assert len(captured_clips) == 1
+    # table_y0=100, table_y1=250 (height 150 >= 60), so y1 is clamped to 250 + 35 = 285 (NOT 800!)
+    assert captured_clips[0].y0 == 92.0
+    assert captured_clips[0].y1 == 285.0
+
+    # Caption fallback when coords are missing, expanding to page.find_tables() bbox
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page(width=600, height=800)
+    page.insert_text((60, 120), "Table 2 | Screening summary.", fontsize=10)
+    # Draw a 2x2 ruled table below caption (y=140..260)
+    for y in (140, 180, 220, 260):
+        page.draw_line((60, y), (500, y))
+    for x in (60, 280, 500):
+        page.draw_line((x, 140), (x, 260))
+    page.insert_text((70, 165), "Peptide", fontsize=10)
+    page.insert_text((290, 165), "Gel", fontsize=10)
+    page.insert_text((70, 205), "FF", fontsize=10)
+    page.insert_text((290, 205), "Yes", fontsize=10)
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    root_no_coords = RootNode("", "", None)
+    tbl_no_coords = TableNode(
+        id="table-0",
+        content="Table 2 | Screening summary.",
+        parent_id="",
+        caption="Table 2 | Screening summary.",
+        columns=[],
+        rows=[],
+        coords=None,
+    )
+    root_no_coords.children.append(tbl_no_coords)
+
+    cropped_fb = crop_tables_from_pdf(root_no_coords, pdf_bytes, dpi=72)
+    assert cropped_fb == 1
+    assert tbl_no_coords.image_bytes is not None
+    cropped_img = Image.open(BytesIO(tbl_no_coords.image_bytes))
+    # Should capture the table (~160pt tall) without cropping down to page bottom (800pt)
+    assert 130 <= cropped_img.height < 400
+
+
 

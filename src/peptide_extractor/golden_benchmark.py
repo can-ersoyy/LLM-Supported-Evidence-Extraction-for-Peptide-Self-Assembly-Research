@@ -2,17 +2,25 @@
 
 from __future__ import annotations
 
+import csv
 import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, Literal, Mapping, Optional, Sequence
 
 from sqlmodel import Session, select
 
-from peptide_extractor.db import ExtractionMode, PeptideEntry, get_session_context
+from peptide_extractor.db import (
+    AuditType,
+    DisagreementVerdict,
+    ExtractionMode,
+    GoldenDisagreementAudit,
+    PeptideEntry,
+    get_session_context,
+)
 
 DEV_BENCHMARK_PMIDS: tuple[str, ...] = (
     "20460796",
@@ -762,15 +770,94 @@ class PmidDiagnostic:
     condition_precision: float
     solution_both_nonnull: int
     solution_norm_match: int
+    pm_avg_categorical_accuracy: Optional[float] = None
+    pm_sequence_accuracy: Optional[float] = None
+    pm_phase_accuracy: Optional[float] = None
 
     @property
     def missed_assembling(self) -> int:
         return self.manual_assembling - self.matched_assembling
 
+    @property
+    def manual_rows(self) -> int:
+        return self.manual_assembling + self.manual_none
+
+    @property
+    def llm_rows(self) -> int:
+        return self.llm_assembling + self.llm_none
+
+    @property
+    def matched_rows(self) -> int:
+        return self.matched_assembling + self.matched_none
+
+    @property
+    def missed_rows(self) -> int:
+        return self.manual_rows - self.matched_rows
+
+    @property
+    def condition_recall(self) -> float:
+        return self.matched_rows / self.manual_rows if self.manual_rows else 0.0
+
+    @property
+    def condition_f1(self) -> float:
+        p, r = self.condition_precision, self.condition_recall
+        return (2 * p * r / (p + r)) if (p + r) else 0.0
+
+    @property
+    def sequence_recall(self) -> float:
+        return self.seq_overlap / self.manual_seqs if self.manual_seqs else 0.0
+
+    @property
+    def sequence_precision(self) -> float:
+        return self.seq_overlap / self.llm_seqs if self.llm_seqs else 0.0
+
+    @property
+    def sequence_f1(self) -> float:
+        p, r = self.sequence_precision, self.sequence_recall
+        return (2 * p * r / (p + r)) if (p + r) else 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "pmid": self.pmid,
+            "manual_seqs": self.manual_seqs,
+            "llm_seqs": self.llm_seqs,
+            "seq_overlap": self.seq_overlap,
+            "sequence_recall": self.sequence_recall,
+            "sequence_precision": self.sequence_precision,
+            "sequence_f1": self.sequence_f1,
+            "manual_rows": self.manual_rows,
+            "llm_rows": self.llm_rows,
+            "matched_rows": self.matched_rows,
+            "missed_rows": self.missed_rows,
+            "manual_assembling": self.manual_assembling,
+            "llm_assembling": self.llm_assembling,
+            "matched_assembling": self.matched_assembling,
+            "assembling_recall": self.assembling_recall,
+            "manual_none": self.manual_none,
+            "llm_none": self.llm_none,
+            "matched_none": self.matched_none,
+            "none_recall": self.none_recall,
+            "condition_recall": self.condition_recall,
+            "condition_precision": self.condition_precision,
+            "condition_f1": self.condition_f1,
+            "pm_avg_categorical_accuracy": self.pm_avg_categorical_accuracy,
+            "pm_sequence_accuracy": self.pm_sequence_accuracy,
+            "pm_phase_accuracy": self.pm_phase_accuracy,
+            "solution_both_nonnull": self.solution_both_nonnull,
+            "solution_norm_match": self.solution_norm_match,
+            "missing_seqs": ";".join(self.missing_seqs),
+            "extra_seqs": ";".join(self.extra_seqs),
+        }
+
 
 def compare_runs_per_pmid(
     manual_entries: Sequence[PeptideEntry],
     llm_entries: Sequence[PeptideEntry],
+    *,
+    include_peptideminer: bool = True,
+    pm_manual_entries: Optional[Sequence[PeptideEntry]] = None,
+    pm_llm_entries: Optional[Sequence[PeptideEntry]] = None,
+    min_similarity: float = 0.1,
 ) -> list[PmidDiagnostic]:
     """Compute per-PMID diagnostic metrics sorted by missed assembling rows (descending)."""
     m_by_pmid: dict[str, list[PeptideEntry]] = defaultdict(list)
@@ -780,6 +867,14 @@ def compare_runs_per_pmid(
     l_by_pmid: dict[str, list[PeptideEntry]] = defaultdict(list)
     for e in llm_entries:
         l_by_pmid[e.pmid].append(e)
+
+    pm_m_by_pmid: dict[str, list[PeptideEntry]] = defaultdict(list)
+    for e in (pm_manual_entries if pm_manual_entries is not None else manual_entries):
+        pm_m_by_pmid[e.pmid].append(e)
+
+    pm_l_by_pmid: dict[str, list[PeptideEntry]] = defaultdict(list)
+    for e in (pm_llm_entries if pm_llm_entries is not None else llm_entries):
+        pm_l_by_pmid[e.pmid].append(e)
 
     all_pmids = sorted(set(m_by_pmid.keys()) | set(l_by_pmid.keys()))
     diagnostics: list[PmidDiagnostic] = []
@@ -799,7 +894,7 @@ def compare_runs_per_pmid(
         l_asm = len(l_list) - l_none
 
         if m_list and l_list:
-            rep = compare_runs(m_list, l_list)
+            rep = compare_runs(m_list, l_list, min_similarity=min_similarity)
             matched_asm = rep.matched_assembling_pairs
             matched_none = rep.matched_none_pairs
             asm_rec = rep.assembling_condition_recall
@@ -816,6 +911,23 @@ def compare_runs_per_pmid(
             cond_prec = 0.0
             sol_both = 0
             sol_norm = 0
+
+        pm_avg_acc: Optional[float] = None
+        pm_seq_acc: Optional[float] = None
+        pm_phase_acc: Optional[float] = None
+        if include_peptideminer:
+            pm_m = pm_m_by_pmid.get(pmid, [])
+            pm_l = pm_l_by_pmid.get(pmid, [])
+            if pm_m and pm_l:
+                pm_rep = compare_runs_peptideminer(pm_m, pm_l)
+                if pm_rep.categorical_stats:
+                    pm_avg_acc = sum(
+                        s.normalized_accuracy for s in pm_rep.categorical_stats.values()
+                    ) / len(pm_rep.categorical_stats)
+                    if "sequence" in pm_rep.categorical_stats:
+                        pm_seq_acc = pm_rep.categorical_stats["sequence"].normalized_accuracy
+                    if "phase" in pm_rep.categorical_stats:
+                        pm_phase_acc = pm_rep.categorical_stats["phase"].normalized_accuracy
 
         diagnostics.append(
             PmidDiagnostic(
@@ -836,6 +948,9 @@ def compare_runs_per_pmid(
                 condition_precision=cond_prec,
                 solution_both_nonnull=sol_both,
                 solution_norm_match=sol_norm,
+                pm_avg_categorical_accuracy=pm_avg_acc,
+                pm_sequence_accuracy=pm_seq_acc,
+                pm_phase_accuracy=pm_phase_acc,
             )
         )
 
@@ -843,25 +958,82 @@ def compare_runs_per_pmid(
     return diagnostics
 
 
+def export_per_pmid_diagnostics_csv(
+    diagnostics: Sequence[PmidDiagnostic],
+    output_path: str | Path,
+) -> Path:
+    """Export per-PMID diagnostics to a CSV file for reproducible reporting."""
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rows = [d.to_dict() for d in diagnostics]
+    fieldnames = list(rows[0].keys()) if rows else [
+        "pmid", "manual_rows", "llm_rows", "matched_rows", "condition_recall",
+        "condition_precision", "condition_f1", "pm_avg_categorical_accuracy",
+    ]
+    with out.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(rows)
+    return out
+
+
 def format_per_pmid_diagnostics(diagnostics: Sequence[PmidDiagnostic]) -> str:
-    """Format per-PMID diagnostics as an aligned summary table plus missing/extra sequence details."""
+    """Format per-PMID diagnostics as an aligned summary table plus macro/median vs micro stats."""
     header = (
-        f"{'PMID':<10} {'Seq(M/L/O)':>11} {'Asm(M/L/Hit)':>13} {'AsmR':>6} "
-        f"{'None(M/L/Hit)':>14} {'NoneR':>6} {'CondP':>6} {'SolNorm':>10}"
+        f"{'PMID':<10} {'Rows(M/L/Hit)':>13} {'CondR':>6} {'CondP':>6} {'CondF1':>7} "
+        f"{'Seq(M/L/O)':>11} {'AsmR':>6} {'PM-Avg':>7}"
     )
     lines = [header, "-" * len(header)]
     for d in diagnostics:
+        rows_col = f"{d.manual_rows}/{d.llm_rows}/{d.matched_rows}"
         seq_col = f"{d.manual_seqs}/{d.llm_seqs}/{d.seq_overlap}"
-        asm_col = f"{d.manual_assembling}/{d.llm_assembling}/{d.matched_assembling}"
-        none_col = f"{d.manual_none}/{d.llm_none}/{d.matched_none}"
-        sol_col = (
-            f"{d.solution_norm_match}/{d.solution_both_nonnull}"
-            if d.solution_both_nonnull
-            else "-"
+        pm_col = (
+            f"{d.pm_avg_categorical_accuracy:>6.1%}"
+            if d.pm_avg_categorical_accuracy is not None
+            else f"{'-':>7}"
         )
         lines.append(
-            f"{d.pmid:<10} {seq_col:>11} {asm_col:>13} {d.assembling_recall:>5.1%} "
-            f"{none_col:>14} {d.none_recall:>5.1%} {d.condition_precision:>5.1%} {sol_col:>10}"
+            f"{d.pmid:<10} {rows_col:>13} {d.condition_recall:>5.1%} "
+            f"{d.condition_precision:>5.1%} {d.condition_f1:>6.1%} "
+            f"{seq_col:>11} {d.assembling_recall:>5.1%} {pm_col}"
+        )
+
+    if diagnostics:
+        tot_m = sum(d.manual_rows for d in diagnostics)
+        tot_l = sum(d.llm_rows for d in diagnostics)
+        tot_hit = sum(d.matched_rows for d in diagnostics)
+        micro_r = tot_hit / tot_m if tot_m else 0.0
+        micro_p = tot_hit / tot_l if tot_l else 0.0
+        micro_f1 = (2 * micro_p * micro_r / (micro_p + micro_r)) if (micro_p + micro_r) else 0.0
+
+        with_manual = [d for d in diagnostics if d.manual_rows > 0]
+        macro_r = sum(d.condition_recall for d in with_manual) / len(with_manual) if with_manual else 0.0
+        macro_p = sum(d.condition_precision for d in with_manual) / len(with_manual) if with_manual else 0.0
+        macro_f1 = sum(d.condition_f1 for d in with_manual) / len(with_manual) if with_manual else 0.0
+        med_r = median([d.condition_recall for d in with_manual]) if with_manual else 0.0
+        med_p = median([d.condition_precision for d in with_manual]) if with_manual else 0.0
+        med_f1 = median([d.condition_f1 for d in with_manual]) if with_manual else 0.0
+
+        pm_vals = [
+            d.pm_avg_categorical_accuracy
+            for d in with_manual
+            if d.pm_avg_categorical_accuracy is not None
+        ]
+        macro_pm = f"{(sum(pm_vals) / len(pm_vals)):>6.1%}" if pm_vals else f"{'-':>7}"
+        med_pm = f"{median(pm_vals):>6.1%}" if pm_vals else f"{'-':>7}"
+
+        lines.append("-" * len(header))
+        lines.append(
+            f"{'MICRO':<10} {f'{tot_m}/{tot_l}/{tot_hit}':>13} {micro_r:>5.1%} "
+            f"{micro_p:>5.1%} {micro_f1:>6.1%}"
+        )
+        lines.append(
+            f"{'MACRO':<10} {'(per-paper)':>13} {macro_r:>5.1%} "
+            f"{macro_p:>5.1%} {macro_f1:>6.1%} {'':>11} {'':>6} {macro_pm}"
+        )
+        lines.append(
+            f"{'MEDIAN':<10} {'(per-paper)':>13} {med_r:>5.1%} "
+            f"{med_p:>5.1%} {med_f1:>6.1%} {'':>11} {'':>6} {med_pm}"
         )
 
     detail_lines = []
@@ -886,9 +1058,20 @@ def diagnose_run_per_pmid(
     llm_run_identifier: int,
     manual_run_identifier: int = 0,
     pmids: Optional[Sequence[str]] = None,
+    *,
+    apply_audit_adjustments: bool = False,
+    audit_run_identifier: Optional[int] = None,
+    min_confidence: float = 0.8,
+    prefer_human_verdict: bool = True,
+    uncurated_llm_handling: Literal["exclude_from_fp", "promote_to_ground_truth"] = "exclude_from_fp",
+    export_csv_path: Optional[str | Path] = None,
     session: Optional[Session] = None,
 ) -> tuple[list[PmidDiagnostic], str]:
-    """Load manual and LLM rows from DB and return (per-PMID diagnostics, formatted table)."""
+    """Load manual and LLM rows from DB and return (per-PMID diagnostics, formatted table).
+
+    When ``apply_audit_adjustments=True``, applies saved ``GoldenDisagreementAudit``
+    verdicts to in-memory clones before computing per-paper metrics.
+    """
 
     def _run(s: Session) -> tuple[list[PmidDiagnostic], str]:
         m_stmt = select(PeptideEntry).where(
@@ -905,7 +1088,40 @@ def diagnose_run_per_pmid(
             l_stmt = l_stmt.where(PeptideEntry.pmid.in_(pmid_list))  # type: ignore[union-attr]
         manual = s.exec(m_stmt).all()
         llm = s.exec(l_stmt).all()
-        diags = compare_runs_per_pmid(manual, llm)
+
+        pm_manual: Optional[Sequence[PeptideEntry]] = None
+        pm_llm: Optional[Sequence[PeptideEntry]] = None
+        if apply_audit_adjustments:
+            a_stmt = select(GoldenDisagreementAudit).where(
+                GoldenDisagreementAudit.llm_run_identifier == llm_run_identifier
+            )
+            if audit_run_identifier is not None:
+                a_stmt = a_stmt.where(
+                    GoldenDisagreementAudit.audit_run_identifier == audit_run_identifier
+                )
+            if pmids is not None:
+                a_stmt = a_stmt.where(
+                    GoldenDisagreementAudit.pmid.in_(list(pmids))  # type: ignore[union-attr]
+                )
+            audits = s.exec(a_stmt).all()
+            if audits:
+                manual, llm, pm_manual, pm_llm, _ = apply_audit_adjustments_to_entries(
+                    manual,
+                    llm,
+                    audits,
+                    min_confidence=min_confidence,
+                    prefer_human_verdict=prefer_human_verdict,
+                    uncurated_llm_handling=uncurated_llm_handling,
+                )
+
+        diags = compare_runs_per_pmid(
+            manual,
+            llm,
+            pm_manual_entries=pm_manual,
+            pm_llm_entries=pm_llm,
+        )
+        if export_csv_path is not None:
+            export_per_pmid_diagnostics_csv(diags, export_csv_path)
         return diags, format_per_pmid_diagnostics(diags)
 
     if session is not None:
@@ -1527,6 +1743,543 @@ def benchmark_run_peptideminer_vs_paper(
             manual, llm, numerical_bounds=numerical_bounds
         )
         return reports, format_peptideminer_comparison(reports)
+
+    if session is not None:
+        return _run(session)
+    with get_session_context() as s:
+        return _run(s)
+
+
+# ---------------------------------------------------------------------------
+# Audit-Adjusted Benchmark Engine
+# ---------------------------------------------------------------------------
+
+_NUMERIC_ENTRY_FIELDS = frozenset(
+    {"temperature", "ph", "peptide_concentration", "incubation_period"}
+)
+
+
+@dataclass
+class AuditAdjustmentSummary:
+    """Counts of high-confidence / human-verified audit adjustments applied."""
+
+    field_fixes_applied: int = 0
+    equivalent_normalizations_applied: int = 0
+    valid_uncurated_llm_excluded_from_fp: int = 0
+    erroneous_manual_excluded: int = 0
+    min_confidence: float = 0.8
+    uncurated_llm_handling: str = "exclude_from_fp"
+    valid_uncurated_llm_promoted: int = 0
+
+
+@dataclass
+class AuditAdjustedBenchmarkReport:
+    """Side-by-side comparison of raw golden metrics vs audit-adjusted metrics."""
+
+    raw_golden: GoldenBenchmarkReport
+    adjusted_golden: GoldenBenchmarkReport
+    raw_peptideminer: Optional[PeptideMinerBenchmarkReport]
+    adjusted_peptideminer: Optional[PeptideMinerBenchmarkReport]
+    adjustment_summary: AuditAdjustmentSummary
+
+    def format_report(self) -> str:
+        """Render a side-by-side Raw vs Audit-Adjusted comparison table."""
+        s = self.adjustment_summary
+        r_g = self.raw_golden
+        a_g = self.adjusted_golden
+
+        lines = [
+            "# Audit-Adjusted Benchmark Report",
+            "",
+            (
+                f"Adjustments applied (min_confidence={s.min_confidence:.2f}, "
+                f"uncurated_llm_handling={s.uncurated_llm_handling}): "
+                f"field_fixes={s.field_fixes_applied}, "
+                f"equiv_norm={s.equivalent_normalizations_applied}, "
+                f"erroneous_manual_excluded={s.erroneous_manual_excluded}, "
+                f"valid_uncurated_excluded_from_fp={s.valid_uncurated_llm_excluded_from_fp}, "
+                f"valid_uncurated_promoted={s.valid_uncurated_llm_promoted}"
+            ),
+            "",
+            f"{'Metric':<28} {'Raw':>14} {'Audit-Adj':>14} {'Delta':>10}",
+            "-" * 68,
+            f"{'PMIDs covered':<28} {f'{r_g.covered_pmids}/{r_g.manual_pmids}':>14} {f'{a_g.covered_pmids}/{a_g.manual_pmids}':>14} {'-':>10}",
+            f"{'Manual rows (covered)':<28} {r_g.manual_rows_on_covered_pmids:>14} {a_g.manual_rows_on_covered_pmids:>14} {a_g.manual_rows_on_covered_pmids - r_g.manual_rows_on_covered_pmids:>+10d}",
+            f"{'LLM rows total':<28} {r_g.llm_rows_total:>14} {a_g.llm_rows_total:>14} {a_g.llm_rows_total - r_g.llm_rows_total:>+10d}",
+            f"{'Sequence Recall':<28} {r_g.sequence_recall:>13.1%} {a_g.sequence_recall:>13.1%} {(a_g.sequence_recall - r_g.sequence_recall) * 100:>+9.1f}%",
+            f"{'Sequence Precision':<28} {r_g.sequence_precision:>13.1%} {a_g.sequence_precision:>13.1%} {(a_g.sequence_precision - r_g.sequence_precision) * 100:>+9.1f}%",
+            f"{'Sequence F1':<28} {r_g.sequence_f1:>13.1%} {a_g.sequence_f1:>13.1%} {(a_g.sequence_f1 - r_g.sequence_f1) * 100:>+9.1f}%",
+            f"{'Assembling Condition R':<28} {r_g.assembling_condition_recall:>13.1%} {a_g.assembling_condition_recall:>13.1%} {(a_g.assembling_condition_recall - r_g.assembling_condition_recall) * 100:>+9.1f}%",
+            f"{'None Condition R':<28} {r_g.none_condition_recall:>13.1%} {a_g.none_condition_recall:>13.1%} {(a_g.none_condition_recall - r_g.none_condition_recall) * 100:>+9.1f}%",
+            f"{'Condition Precision':<28} {r_g.condition_precision:>13.1%} {a_g.condition_precision:>13.1%} {(a_g.condition_precision - r_g.condition_precision) * 100:>+9.1f}%",
+            "",
+            f"{'Field (Norm Acc)':<28} {'Raw':>14} {'Audit-Adj':>14} {'Delta':>10}",
+            "-" * 68,
+        ]
+
+        for fname in r_g.field_stats:
+            r_st = r_g.field_stats[fname]
+            a_st = a_g.field_stats.get(fname, FieldMatchStats())
+            r_acc = (r_st.normalized_match / r_st.both_nonnull) if r_st.both_nonnull else None
+            a_acc = (a_st.normalized_match / a_st.both_nonnull) if a_st.both_nonnull else None
+            r_cell = f"{r_acc:.1%} ({r_st.both_nonnull})" if r_acc is not None else "-"
+            a_cell = f"{a_acc:.1%} ({a_st.both_nonnull})" if a_acc is not None else "-"
+            if r_acc is not None and a_acc is not None:
+                d_cell = f"{(a_acc - r_acc) * 100:>+9.1f}%"
+            else:
+                d_cell = f"{'-':>10}"
+            lines.append(f"{fname:<28} {r_cell:>14} {a_cell:>14} {d_cell:>10}")
+
+        if self.raw_peptideminer is not None and self.adjusted_peptideminer is not None:
+            r_pm = self.raw_peptideminer
+            a_pm = self.adjusted_peptideminer
+            lines.extend(
+                [
+                    "",
+                    "PeptideMiner Protocol (Raw vs Audit-Adjusted)",
+                    f"{'Metric':<28} {'Raw':>18} {'Audit-Adj':>18} {'Delta':>10}",
+                    "-" * 76,
+                    (
+                        f"{'Avg Categorical Exact':<28} "
+                        f"{r_pm.average_categorical_exact_accuracy:>17.1%} "
+                        f"{a_pm.average_categorical_exact_accuracy:>17.1%} "
+                        f"{(a_pm.average_categorical_exact_accuracy - r_pm.average_categorical_exact_accuracy) * 100:>+9.1f}%"
+                    ),
+                    (
+                        f"{'Avg Categorical Norm':<28} "
+                        f"{r_pm.average_categorical_normalized_accuracy:>17.1%} "
+                        f"{a_pm.average_categorical_normalized_accuracy:>17.1%} "
+                        f"{(a_pm.average_categorical_normalized_accuracy - r_pm.average_categorical_normalized_accuracy) * 100:>+9.1f}%"
+                    ),
+                ]
+            )
+            for label, _ in PEPTIDEMINER_CATEGORICAL_FIELDS:
+                r_cat = r_pm.categorical_stats.get(label)
+                a_cat = a_pm.categorical_stats.get(label)
+                if r_cat and a_cat and r_cat.total and a_cat.total:
+                    r_val = r_cat.normalized_accuracy
+                    a_val = a_cat.normalized_accuracy
+                    lines.append(
+                        f"{f'  {label} (Norm)':<28} {r_val:>17.1%} {a_val:>17.1%} {(a_val - r_val) * 100:>+9.1f}%"
+                    )
+
+            for label, _ in PEPTIDEMINER_NUMERICAL_FIELDS:
+                r_num = r_pm.numerical_stats.get(label)
+                a_num = a_pm.numerical_stats.get(label)
+                r_cell = (
+                    f"{r_num.normalized_mae:.4f} ({r_num.raw_mae:.2f})"
+                    if r_num and r_num.normalized_mae is not None and r_num.raw_mae is not None
+                    else "-"
+                )
+                a_cell = (
+                    f"{a_num.normalized_mae:.4f} ({a_num.raw_mae:.2f})"
+                    if a_num and a_num.normalized_mae is not None and a_num.raw_mae is not None
+                    else "-"
+                )
+                if (
+                    r_num
+                    and a_num
+                    and r_num.normalized_mae is not None
+                    and a_num.normalized_mae is not None
+                ):
+                    d_cell = f"{a_num.normalized_mae - r_num.normalized_mae:>+10.4f}"
+                else:
+                    d_cell = f"{'-':>10}"
+                lines.append(
+                    f"{f'{label} NormMAE (Raw)':<28} {r_cell:>18} {a_cell:>18} {d_cell:>10}"
+                )
+
+        return "\n".join(lines)
+
+
+def _clone_peptide_entry(entry: PeptideEntry) -> PeptideEntry:
+    """Create a detached in-memory clone of a PeptideEntry (preserving id)."""
+    return PeptideEntry(**entry.model_dump())
+
+
+def _resolve_effective_verdict(
+    audit: GoldenDisagreementAudit,
+    *,
+    min_confidence: float,
+    prefer_human_verdict: bool,
+) -> Optional[DisagreementVerdict]:
+    """Return the actionable verdict for an audit row, or None if below min_confidence."""
+    if prefer_human_verdict and audit.human_verdict is not None:
+        return (
+            audit.human_verdict
+            if isinstance(audit.human_verdict, DisagreementVerdict)
+            else DisagreementVerdict(audit.human_verdict)
+        )
+    conf = audit.confidence if audit.confidence is not None else 0.0
+    if conf < min_confidence:
+        return None
+    return (
+        audit.verdict
+        if isinstance(audit.verdict, DisagreementVerdict)
+        else DisagreementVerdict(audit.verdict)
+    )
+
+
+def _format_audit_entry_summary(entry: PeptideEntry) -> str:
+    return (
+        f"seq={entry.sequence}, type={entry.type}, "
+        f"N={entry.n_terminal}, C={entry.c_terminal}, "
+        f"solution={entry.solution or entry.solvent}, "
+        f"ratio={entry.volume_ratio}, "
+        f"T={entry.temperature}, pH={entry.ph}, "
+        f"conc={entry.peptide_concentration}"
+    )
+
+
+def _parse_audit_field_value(field_name: str, raw_value: Optional[str]) -> Any:
+    if raw_value is None:
+        return None
+    if field_name in _NUMERIC_ENTRY_FIELDS:
+        try:
+            return float(raw_value)
+        except (TypeError, ValueError):
+            return raw_value
+    return raw_value
+
+
+def _normalize_audit_type(audit_type: Any) -> AuditType:
+    return audit_type if isinstance(audit_type, AuditType) else AuditType(audit_type)
+
+
+def apply_audit_adjustments_to_entries(
+    manual_entries: Sequence[PeptideEntry],
+    llm_entries: Sequence[PeptideEntry],
+    audits: Sequence[GoldenDisagreementAudit],
+    *,
+    min_confidence: float = 0.8,
+    prefer_human_verdict: bool = True,
+    uncurated_llm_handling: Literal["exclude_from_fp", "promote_to_ground_truth"] = "exclude_from_fp",
+    min_similarity: float = 0.1,
+) -> tuple[
+    list[PeptideEntry],
+    list[PeptideEntry],
+    list[PeptideEntry],
+    list[PeptideEntry],
+    AuditAdjustmentSummary,
+]:
+    """Apply verified audit verdicts to in-memory entry clones without mutating DB rows.
+
+    Returns ``(adj_manual_for_golden, adj_llm_for_golden, adj_manual_for_pm, adj_llm_all, summary)``.
+    """
+    if uncurated_llm_handling not in {"exclude_from_fp", "promote_to_ground_truth"}:
+        raise ValueError(
+            f"Unsupported uncurated_llm_handling '{uncurated_llm_handling}'. "
+            "Expected 'exclude_from_fp' or 'promote_to_ground_truth'."
+        )
+
+    adj_manual_all = [_clone_peptide_entry(e) for e in manual_entries]
+    adj_llm_all = [_clone_peptide_entry(e) for e in llm_entries]
+
+    manual_by_id: dict[int, PeptideEntry] = {
+        e.id: e for e in adj_manual_all if e.id is not None
+    }
+    llm_by_id: dict[int, PeptideEntry] = {
+        e.id: e for e in adj_llm_all if e.id is not None
+    }
+
+    summary = AuditAdjustmentSummary(
+        min_confidence=min_confidence,
+        uncurated_llm_handling=uncurated_llm_handling,
+    )
+
+    def _find_manual_entry(audit: GoldenDisagreementAudit) -> Optional[PeptideEntry]:
+        if audit.manual_entry_id is not None and audit.manual_entry_id in manual_by_id:
+            return manual_by_id[audit.manual_entry_id]
+        seq_upper = audit.sequence.upper()
+        candidates = [
+            e
+            for e in adj_manual_all
+            if e.pmid == audit.pmid and e.sequence.upper() == seq_upper
+        ]
+        if not candidates:
+            return None
+        if audit.field_name and audit.field_name != "entry" and audit.manual_value is not None:
+            for c in candidates:
+                val = getattr(c, audit.field_name, None)
+                if val is not None and str(val) == str(audit.manual_value):
+                    return c
+        if audit.manual_value is not None:
+            for c in candidates:
+                if _format_audit_entry_summary(c) == audit.manual_value:
+                    return c
+        return candidates[0]
+
+    def _find_llm_entry(audit: GoldenDisagreementAudit) -> Optional[PeptideEntry]:
+        if audit.llm_entry_id is not None and audit.llm_entry_id in llm_by_id:
+            return llm_by_id[audit.llm_entry_id]
+        seq_upper = audit.sequence.upper()
+        candidates = [
+            e
+            for e in adj_llm_all
+            if e.pmid == audit.pmid and e.sequence.upper() == seq_upper
+        ]
+        if not candidates:
+            return None
+        if audit.field_name and audit.field_name != "entry" and audit.llm_value is not None:
+            for c in candidates:
+                val = getattr(c, audit.field_name, None)
+                if val is not None and str(val) == str(audit.llm_value):
+                    return c
+        if audit.llm_value is not None:
+            for c in candidates:
+                if _format_audit_entry_summary(c) == audit.llm_value:
+                    return c
+        return candidates[0]
+
+    applied_field_keys: set[tuple[int, str]] = set()
+    excluded_manual_obj_ids: set[int] = set()
+    valid_uncurated_llm_obj_ids: set[int] = set()
+
+    for audit in audits:
+        verdict = _resolve_effective_verdict(
+            audit,
+            min_confidence=min_confidence,
+            prefer_human_verdict=prefer_human_verdict,
+        )
+        if verdict is None:
+            continue
+
+        a_type = _normalize_audit_type(audit.audit_type)
+
+        if a_type == AuditType.FIELD_MISMATCH and verdict in {
+            DisagreementVerdict.LLM_CORRECT_GOLDEN_WRONG,
+            DisagreementVerdict.EQUIVALENT_NORMALIZATION,
+        }:
+            m_entry = _find_manual_entry(audit)
+            if m_entry is None or not hasattr(m_entry, audit.field_name):
+                continue
+            dedup_key = (id(m_entry), audit.field_name)
+            if dedup_key in applied_field_keys:
+                continue
+            l_entry = _find_llm_entry(audit)
+            if l_entry is not None and hasattr(l_entry, audit.field_name):
+                new_val = getattr(l_entry, audit.field_name)
+            else:
+                new_val = _parse_audit_field_value(audit.field_name, audit.llm_value)
+            setattr(m_entry, audit.field_name, new_val)
+            applied_field_keys.add(dedup_key)
+            if verdict == DisagreementVerdict.LLM_CORRECT_GOLDEN_WRONG:
+                summary.field_fixes_applied += 1
+            else:
+                summary.equivalent_normalizations_applied += 1
+
+        elif (
+            a_type == AuditType.MANUAL_ONLY_ENTRY
+            and verdict == DisagreementVerdict.GOLDEN_WRONG_OR_UNSUPPORTED
+        ):
+            m_entry = _find_manual_entry(audit)
+            if m_entry is not None and id(m_entry) not in excluded_manual_obj_ids:
+                excluded_manual_obj_ids.add(id(m_entry))
+                summary.erroneous_manual_excluded += 1
+
+        elif (
+            a_type == AuditType.LLM_ONLY_ENTRY
+            and verdict == DisagreementVerdict.VALID_UNCURATED_IN_GOLDEN
+        ):
+            l_entry = _find_llm_entry(audit)
+            if l_entry is not None:
+                valid_uncurated_llm_obj_ids.add(id(l_entry))
+
+    adj_manual = [e for e in adj_manual_all if id(e) not in excluded_manual_obj_ids]
+
+    # Match after field fixes & manual exclusions so newly-matched LLM entries are never dropped
+    covered_pmids = {e.pmid for e in adj_manual} & {e.pmid for e in adj_llm_all}
+    m_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
+    for e in adj_manual:
+        if e.pmid in covered_pmids:
+            m_by_ps[(e.pmid, e.sequence.upper())].append(e)
+    l_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
+    for e in adj_llm_all:
+        if e.pmid in covered_pmids:
+            l_by_ps[(e.pmid, e.sequence.upper())].append(e)
+
+    unmatched_valid_uncurated_obj_ids: set[int] = set()
+    for key in set(m_by_ps.keys()) | set(l_by_ps.keys()):
+        _, _, ul = _match_entries_for_sequence(
+            m_by_ps.get(key, []),
+            l_by_ps.get(key, []),
+            min_similarity=min_similarity,
+        )
+        for l_entry in ul:
+            if id(l_entry) in valid_uncurated_llm_obj_ids:
+                unmatched_valid_uncurated_obj_ids.add(id(l_entry))
+
+    # Also handle valid uncurated entries on PMIDs that became uncovered (e.g. all manual excluded)
+    for l_entry in adj_llm_all:
+        if l_entry.pmid not in covered_pmids and id(l_entry) in valid_uncurated_llm_obj_ids:
+            unmatched_valid_uncurated_obj_ids.add(id(l_entry))
+
+    def _promote_llm_to_manual(l_entry: PeptideEntry) -> PeptideEntry:
+        promoted = _clone_peptide_entry(l_entry)
+        promoted.id = None
+        promoted.extraction_mode = ExtractionMode.MANUAL
+        promoted.extraction_method = None
+        promoted.run_identifier = (
+            adj_manual_all[0].run_identifier if adj_manual_all else 0
+        )
+        return promoted
+
+    if uncurated_llm_handling == "exclude_from_fp":
+        adj_llm = [
+            e for e in adj_llm_all if id(e) not in unmatched_valid_uncurated_obj_ids
+        ]
+        summary.valid_uncurated_llm_excluded_from_fp = len(
+            unmatched_valid_uncurated_obj_ids
+        )
+        adj_manual_for_golden = adj_manual
+        adj_manual_for_pm = adj_manual + [
+            _promote_llm_to_manual(e)
+            for e in adj_llm_all
+            if id(e) in unmatched_valid_uncurated_obj_ids
+        ]
+    else:
+        adj_llm = adj_llm_all
+        promoted_entries = [
+            _promote_llm_to_manual(e)
+            for e in adj_llm_all
+            if id(e) in unmatched_valid_uncurated_obj_ids
+        ]
+        summary.valid_uncurated_llm_promoted = len(promoted_entries)
+        adj_manual_for_golden = adj_manual + promoted_entries
+        adj_manual_for_pm = adj_manual_for_golden
+
+    return adj_manual_for_golden, adj_llm, adj_manual_for_pm, adj_llm_all, summary
+
+
+def compute_audit_adjusted_benchmark(
+    manual_entries: Sequence[PeptideEntry],
+    llm_entries: Sequence[PeptideEntry],
+    audits: Sequence[GoldenDisagreementAudit],
+    *,
+    min_confidence: float = 0.8,
+    prefer_human_verdict: bool = True,
+    uncurated_llm_handling: Literal["exclude_from_fp", "promote_to_ground_truth"] = "exclude_from_fp",
+    include_peptideminer_protocol: bool = True,
+    min_similarity: float = 0.1,
+    numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
+) -> AuditAdjustedBenchmarkReport:
+    """Compute raw vs audit-adjusted Golden & PeptideMiner benchmarks without mutating DB rows.
+
+    Applies verified audit verdicts (respecting ``human_verdict`` override and
+    ``min_confidence`` threshold) to in-memory clones of ``manual_entries`` and
+    ``llm_entries``:
+    - ``FIELD_MISMATCH`` with ``LLM_CORRECT_GOLDEN_WRONG`` or ``EQUIVALENT_NORMALIZATION``:
+      updates the cloned manual entry's field to match the verified LLM ground-truth value
+      before pairing and scoring.
+    - ``MANUAL_ONLY_ENTRY`` with ``GOLDEN_WRONG_OR_UNSUPPORTED``: removes that erroneous
+      golden row from the adjusted manual set.
+    - ``LLM_ONLY_ENTRY`` with ``VALID_UNCURATED_IN_GOLDEN``: either excludes confirmed valid
+      uncurated unmatched LLM predictions from the false-positive pool (``"exclude_from_fp"``)
+      or promotes them into the adjusted manual ground truth (``"promote_to_ground_truth"``).
+    """
+    adj_manual_for_golden, adj_llm, adj_manual_for_pm, adj_llm_all, summary = (
+        apply_audit_adjustments_to_entries(
+            manual_entries,
+            llm_entries,
+            audits,
+            min_confidence=min_confidence,
+            prefer_human_verdict=prefer_human_verdict,
+            uncurated_llm_handling=uncurated_llm_handling,
+            min_similarity=min_similarity,
+        )
+    )
+
+    raw_golden = compare_runs(manual_entries, llm_entries, min_similarity=min_similarity)
+    raw_peptideminer = (
+        compare_runs_peptideminer(
+            manual_entries, llm_entries, numerical_bounds=numerical_bounds
+        )
+        if include_peptideminer_protocol
+        else None
+    )
+
+    adjusted_golden = compare_runs(
+        adj_manual_for_golden, adj_llm, min_similarity=min_similarity
+    )
+
+    adjusted_peptideminer: Optional[PeptideMinerBenchmarkReport] = None
+    if include_peptideminer_protocol:
+        adjusted_peptideminer = compare_runs_peptideminer(
+            adj_manual_for_pm, adj_llm_all, numerical_bounds=numerical_bounds
+        )
+
+    return AuditAdjustedBenchmarkReport(
+        raw_golden=raw_golden,
+        adjusted_golden=adjusted_golden,
+        raw_peptideminer=raw_peptideminer,
+        adjusted_peptideminer=adjusted_peptideminer,
+        adjustment_summary=summary,
+    )
+
+
+def benchmark_run_with_audit(
+    llm_run_identifier: int,
+    *,
+    audit_run_identifier: Optional[int] = None,
+    manual_run_identifier: int = 0,
+    pmids: Optional[Sequence[str]] = None,
+    min_confidence: float = 0.8,
+    prefer_human_verdict: bool = True,
+    uncurated_llm_handling: Literal["exclude_from_fp", "promote_to_ground_truth"] = "exclude_from_fp",
+    include_peptideminer_protocol: bool = True,
+    min_similarity: float = 0.1,
+    numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
+    session: Optional[Session] = None,
+) -> AuditAdjustedBenchmarkReport:
+    """Load PeptideEntry & GoldenDisagreementAudit rows from DB and compute AuditAdjustedBenchmarkReport."""
+
+    def _run(s: Session) -> AuditAdjustedBenchmarkReport:
+        m_stmt = select(PeptideEntry).where(
+            PeptideEntry.run_identifier == manual_run_identifier,
+            PeptideEntry.extraction_mode == ExtractionMode.MANUAL,
+        )
+        l_stmt = select(PeptideEntry).where(
+            PeptideEntry.run_identifier == llm_run_identifier,
+            PeptideEntry.extraction_mode == ExtractionMode.LLM,
+        )
+        if pmids is not None:
+            pmid_list = list(pmids)
+            m_stmt = m_stmt.where(PeptideEntry.pmid.in_(pmid_list))  # type: ignore[union-attr]
+            l_stmt = l_stmt.where(PeptideEntry.pmid.in_(pmid_list))  # type: ignore[union-attr]
+
+        manual = s.exec(m_stmt).all()
+        llm = s.exec(l_stmt).all()
+
+        resolved_audit_id = audit_run_identifier
+        if resolved_audit_id is None:
+            latest_stmt = (
+                select(GoldenDisagreementAudit.audit_run_identifier)
+                .where(GoldenDisagreementAudit.llm_run_identifier == llm_run_identifier)
+                .order_by(GoldenDisagreementAudit.audit_run_identifier.desc())  # type: ignore[attr-defined]
+            )
+            resolved_audit_id = s.exec(latest_stmt).first()
+
+        audits: list[GoldenDisagreementAudit] = []
+        if resolved_audit_id is not None:
+            a_stmt = select(GoldenDisagreementAudit).where(
+                GoldenDisagreementAudit.llm_run_identifier == llm_run_identifier,
+                GoldenDisagreementAudit.audit_run_identifier == resolved_audit_id,
+            )
+            if pmids is not None:
+                a_stmt = a_stmt.where(GoldenDisagreementAudit.pmid.in_(list(pmids)))  # type: ignore[union-attr]
+            audits = list(s.exec(a_stmt).all())
+
+        return compute_audit_adjusted_benchmark(
+            manual,
+            llm,
+            audits,
+            min_confidence=min_confidence,
+            prefer_human_verdict=prefer_human_verdict,
+            uncurated_llm_handling=uncurated_llm_handling,
+            include_peptideminer_protocol=include_peptideminer_protocol,
+            min_similarity=min_similarity,
+            numerical_bounds=numerical_bounds,
+        )
 
     if session is not None:
         return _run(session)

@@ -21,6 +21,7 @@ class ExtractionMethod(str, Enum):
     FACTORED = "factored"
     MULTIMODAL_BLOCKS = "multimodal_blocks"
     TEXT = "text"
+    AGENTIC = "agentic"
 
 
 class PeptideAssemblyType(str, Enum):
@@ -94,7 +95,7 @@ class PeptideEntry(SQLModel, table=True):
     )
     extraction_method: Optional[ExtractionMethod] = Field(
         default=None,
-        description="Extraction method used for LLM extraction ('direct_pdf', 'factored', 'multimodal_blocks', or 'text')",
+        description="Extraction method used for LLM extraction ('direct_pdf', 'factored', 'multimodal_blocks', 'text', or 'agentic')",
     )
     model: Optional[str] = Field(
         default=None,

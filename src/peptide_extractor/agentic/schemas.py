@@ -204,6 +204,8 @@ class AgenticExtractionConfig(BaseModel):
     enable_entity_scout: bool = True
     enable_figure_extraction: bool = True
     attach_schemes_to_scout: bool = True
+    attach_visuals_to_reviewer: bool = True
+    attach_visuals_to_refiner: bool = True
     enable_chemistry_sandbox: bool = True
     enable_reviewer: bool = True
     default_room_temperature: bool = True

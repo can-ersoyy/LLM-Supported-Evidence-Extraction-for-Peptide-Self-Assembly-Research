@@ -78,6 +78,8 @@ AA_RESIDUE_MASS_DA: dict[str, float] = {
     "W": 186.2132,
     "Y": 163.1760,
     "V": 99.1326,
+    "O": 114.1472,
+    "X": 113.1594,
 }
 
 # Net mass delta (Da) relative to unmodified H- (N-term) or -OH (C-term)
@@ -88,7 +90,13 @@ N_CAP_MASS_DELTA_DA: dict[str, float] = {
     "boc": 100.1158,
     "cbz": 134.1326,
     "nap": 168.1912,
+    "naphthalene": 168.1912,
+    "2-naphthaleneacetic acid": 168.1912,
+    "2-naphthylmethoxycarbonyl": 184.1906,
     "pyrene": 228.2450,
+    "ferrocene": 212.0270,
+    "palmitoyl": 238.4088,
+    "c16": 238.4088,
 }
 
 C_CAP_MASS_DELTA_DA: dict[str, float] = {
@@ -97,6 +105,8 @@ C_CAP_MASS_DELTA_DA: dict[str, float] = {
     "methyl ester": 14.0266,
     "ethyl ester": 28.0532,
     "benzylation": 90.1226,
+    "hexadecylamide": 222.4130,
+    "n-hexadecylamine": 222.4130,
 }
 
 _N_PREFIX_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -134,8 +144,10 @@ def estimate_peptide_mw(
     is_cyclic = (linear_cyclic or "").strip().lower() == "cyclic"
     if not is_cyclic:
         mw += 18.0153  # H2O for free N- and C-termini
-        n_key = (n_terminal or "free").strip().lower()
-        c_key = (c_terminal or "free").strip().lower()
+        norm_n = normalize_terminal_cap(n_terminal, is_n_term=True)
+        norm_c = normalize_terminal_cap(c_terminal, is_n_term=False)
+        n_key = (norm_n or "free").strip().lower()
+        c_key = (norm_c or "free").strip().lower()
         mw += N_CAP_MASS_DELTA_DA.get(n_key, 0.0)
         mw += C_CAP_MASS_DELTA_DA.get(c_key, 0.0)
     return round(mw, 3)
@@ -354,6 +366,8 @@ _N_TERM_CANONICAL: dict[str, str] = {
     "z": "Cbz",
     "nap": "Nap",
     "2-nap": "Nap",
+    "naphthalene": "Nap",
+    "2-naphthaleneacetic acid": "Nap",
 }
 
 _C_TERM_CANONICAL: dict[str, str] = {
@@ -407,7 +421,7 @@ _SOLUTION_COMPONENT_ALIASES: list[tuple[re.Pattern[str], str]] = [
     ),
     (
         re.compile(
-            r"^(?:deionized|distilled|double[- ]distilled|milli-?q)\s+water$|^h2o$",
+            r"^(?:(?:deionized|distilled|double[- ]distilled|milli-?q)\s+)?water$|^h2o$",
             re.IGNORECASE,
         ),
         "H2O",
@@ -616,7 +630,7 @@ def sanitize_and_validate_entries(
                 )
             )
 
-        # 2b. Unify solvent -> solution & canonicalize solution/terminal names
+        # 2b. Unify solvent -> solution, merge distinct co-solvents, & canonicalize names
         sol_val = (data.get("solution") or "").strip()
         solv_val = (data.get("solvent") or "").strip()
         if not sol_val and solv_val:
@@ -624,7 +638,35 @@ def sanitize_and_validate_entries(
             sol_val = solv_val
             auto_fixes += 1
 
-        if sol_val:
+        if sol_val and solv_val:
+            canon_sol = canonicalize_solution(sol_val) or sol_val
+            canon_solv = canonicalize_solution(solv_val) or solv_val
+            if canon_sol != sol_val:
+                data["solution"] = canon_sol
+                sol_val = canon_sol
+                auto_fixes += 1
+            if canon_solv != solv_val:
+                data["solvent"] = canon_solv
+                solv_val = canon_solv
+                auto_fixes += 1
+            if (
+                "/" not in canon_sol
+                and "/" not in canon_solv
+                and _is_single_neat_solvent(canon_sol)
+                and _is_single_neat_solvent(canon_solv)
+                and canon_sol.lower() != canon_solv.lower()
+            ):
+                aqueous = {"H2O", "PBS"}
+                if canon_solv in aqueous and canon_sol not in aqueous:
+                    merged_sol = f"{canon_sol}/{canon_solv}"
+                else:
+                    merged_sol = f"{canon_solv}/{canon_sol}"
+                data["solution"] = merged_sol
+                sol_val = merged_sol
+                if data.get("volume_ratio") == [1]:
+                    data["volume_ratio"] = None
+                auto_fixes += 1
+        elif sol_val:
             canon_sol = canonicalize_solution(sol_val)
             if canon_sol and canon_sol != sol_val:
                 data["solution"] = canon_sol
@@ -875,6 +917,38 @@ def sanitize_and_validate_entries(
             duplicates_merged += 1
 
     final_entries = list(deduped_map.values())
+
+    # 6. Missing-Alias Recall Check
+    if aliases:
+        extracted_seqs = {
+            e.sequence.strip().upper()
+            for e in final_entries
+            if e.sequence and e.sequence.strip()
+        }
+        seen_missing_seqs: set[str] = set()
+        for alias in aliases:
+            alias_seq, _, _, _, _ = split_sequence_and_caps(alias.sequence or "")
+            alias_seq = alias_seq.strip().upper()
+            if (
+                not alias_seq
+                or alias_seq in extracted_seqs
+                or alias_seq in seen_missing_seqs
+            ):
+                continue
+            seen_missing_seqs.add(alias_seq)
+            issues.append(
+                ValidationIssue(
+                    entry_index=None,
+                    field="sequence",
+                    severity="error",
+                    message=(
+                        f"Registered peptide '{alias.label}' (sequence '{alias_seq}') "
+                        "has 0 extracted entries."
+                    ),
+                    auto_fixed=False,
+                )
+            )
+
     report = DeterministicValidationReport(
         total_before=len(entries),
         total_after=len(final_entries),

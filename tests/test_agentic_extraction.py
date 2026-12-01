@@ -969,3 +969,286 @@ def test_hybrid_protocol_prompt_and_deterministic_hygiene():
     assert cleaned[0].peptide_conjugate_mixture == PeptideConjugateMixture.PEPTIDE
     assert cleaned[0].ph is None
     assert cleaned[0].temperature == 25.0
+
+
+# ---------------------------------------------------------------------------
+# 6. Multimodal Stage 4, Sequential Stage 2, & Sandbox Enhancements Tests
+# ---------------------------------------------------------------------------
+
+
+def test_reviewer_and_refiner_receive_multimodal_visual_items():
+    blocks = [
+        {
+            "type": "text",
+            "text": (
+                "[sec-1/p-0/s-0] Hydrogelation tested.\n"
+                "[sec-1/table-0] Table 1. Screening matrix.\n"
+                "\t>>> [TABLE IMAGE ATTACHED: sec-1/table-0] <<<"
+            ),
+        },
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,TBL"}},
+        {
+            "type": "text",
+            "text": (
+                "[sec-1/fig-0] Figure 1. Phase diagram.\n"
+                "\t>>> [FIGURE IMAGE ATTACHED: sec-1/fig-0] <<<"
+            ),
+        },
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,FIG"}},
+    ]
+
+    scout_res = EntityRegistryResult(
+        peptides=[PeptideAlias(label="FF", sequence="FF", n_terminal="Fmoc", c_terminal="Free")]
+    )
+    table_res = TableExtractionResult(
+        rows=[
+            CompactTableRow(
+                sequence="FF",
+                conditions=[CompactTableCondition(type=PeptideAssemblyType.HYDROGEL, solution="H2O")],
+            )
+        ]
+    )
+    fig_res = TableExtractionResult(rows=[])
+    prose_res = PeptideExtractionResult(entries=[])
+
+    review_round_0 = ReviewerFeedback(
+        approved=False,
+        trust_score=0.6,
+        issues=[
+            ReviewIssue(
+                entry_index=0,
+                field="solution",
+                reason="Table shows DMSO/H2O",
+                suggested_fix="Set solution to DMSO/H2O",
+            )
+        ],
+        revision_instructions="Fix solution on entry 0.",
+    )
+    review_round_1 = ReviewerFeedback(approved=True, trust_score=0.95)
+    patch_res = RefinerPatchResult(
+        update_fields=[FieldUpdate(entry_index=0, field="solution", value="DMSO/H2O")]
+    )
+
+    captured_payloads: dict[type, list] = {}
+
+    def _factory(*args, **kwargs):
+        schema_cls = kwargs.get("structured_output")
+        ctrl = MagicMock()
+
+        def _extract(payload, **call_kwargs):
+            captured_payloads.setdefault(schema_cls, []).append(payload)
+            if schema_cls is EntityRegistryResult:
+                return scout_res
+            if schema_cls is TableExtractionResult:
+                # First call is table, second call is figure
+                return table_res if len(captured_payloads[TableExtractionResult]) == 1 else fig_res
+            if schema_cls is PeptideExtractionResult:
+                return prose_res
+            if schema_cls is ReviewerFeedback:
+                idx = len(captured_payloads[ReviewerFeedback]) - 1
+                return review_round_0 if idx == 0 else review_round_1
+            if schema_cls is RefinerPatchResult:
+                return patch_res
+            raise AssertionError(f"Unexpected schema {schema_cls}")
+
+        ctrl.extract_peptides.side_effect = _extract
+        return ctrl
+
+    with patch("peptide_extractor.agentic.agents.LLMController", side_effect=_factory):
+        cfg = AgenticExtractionConfig(
+            attach_visuals_to_reviewer=True,
+            attach_visuals_to_refiner=True,
+            max_refinement_rounds=1,
+        )
+        trace = ExtractionOrchestrator(cfg).run_with_trace(blocks, filename="vis.pdf")
+
+    assert trace.refinement_rounds_executed == 1
+    assert trace.result.entries[0].solution == "DMSO/H2O"
+
+    # Reviewer received multimodal list with both Table and Figure images
+    reviewer_payload = captured_payloads[ReviewerFeedback][0]
+    assert isinstance(reviewer_payload, list)
+    rev_img_urls = [b["image_url"]["url"] for b in reviewer_payload if b.get("type") == "image_url"]
+    assert rev_img_urls == ["data:image/png;base64,TBL", "data:image/png;base64,FIG"]
+    assert "Table Image [sec-1/table-0]" in reviewer_payload[1]["text"]
+    assert "Figure Image [sec-1/fig-0]" in reviewer_payload[3]["text"]
+
+    # Refiner also received multimodal list with both images
+    refiner_payload = captured_payloads[RefinerPatchResult][0]
+    assert isinstance(refiner_payload, list)
+    ref_img_urls = [b["image_url"]["url"] for b in refiner_payload if b.get("type") == "image_url"]
+    assert ref_img_urls == ["data:image/png;base64,TBL", "data:image/png;base64,FIG"]
+
+
+def test_stage2_runs_tables_and_figures_before_prose_and_passes_summary():
+    blocks = [
+        {
+            "type": "text",
+            "text": (
+                "[sec-1/p-0/s-0] Additional assay at 5 mg/ml.\n"
+                "[sec-1/table-0] Table 1.\n"
+                "\t>>> [TABLE IMAGE ATTACHED: sec-1/table-0] <<<"
+            ),
+        },
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,TBL"}},
+        {
+            "type": "text",
+            "text": (
+                "[sec-1/fig-0] Figure 1. Phase diagram.\n"
+                "\t>>> [FIGURE IMAGE ATTACHED: sec-1/fig-0] <<<"
+            ),
+        },
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,FIG"}},
+    ]
+
+    call_order: list[str] = []
+    captured_prose_kwargs: dict = {}
+
+    scout_mock = MagicMock()
+    scout_mock.run.return_value = EntityRegistryResult(
+        peptides=[PeptideAlias(label="FF", sequence="FF", n_terminal="Fmoc", c_terminal="Free")]
+    )
+
+    def _table_run(**kwargs):
+        call_order.append("table")
+        return TableExtractionResult(
+            rows=[
+                CompactTableRow(
+                    sequence="FF",
+                    conditions=[
+                        CompactTableCondition(
+                            type=PeptideAssemblyType.ORGANOGEL,
+                            solution="toluene",
+                            peptide_concentration=10.0,
+                        )
+                    ],
+                )
+            ]
+        )
+
+    def _fig_run(**kwargs):
+        call_order.append("figure")
+        return TableExtractionResult(
+            rows=[
+                CompactTableRow(
+                    sequence="FF",
+                    conditions=[
+                        CompactTableCondition(
+                            type=PeptideAssemblyType.NANOSPHERE,
+                            solution="Ethanol/H2O",
+                            volume_ratio=[50, 50],
+                        )
+                    ],
+                )
+            ]
+        )
+
+    def _prose_run(*args, **kwargs):
+        call_order.append("prose")
+        captured_prose_kwargs.update(kwargs)
+        return PeptideExtractionResult(entries=[])
+
+    table_mock = MagicMock()
+    table_mock.run.side_effect = _table_run
+    figure_mock = MagicMock()
+    figure_mock.run.side_effect = _fig_run
+    prose_mock = MagicMock()
+    prose_mock.run.side_effect = _prose_run
+
+    cfg = AgenticExtractionConfig(enable_reviewer=False)
+    with (
+        patch("peptide_extractor.agentic.orchestrator.EntityScoutAgent", return_value=scout_mock),
+        patch("peptide_extractor.agentic.orchestrator.TableExtractorAgent", return_value=table_mock),
+        patch("peptide_extractor.agentic.orchestrator.FigureExtractorAgent", return_value=figure_mock),
+        patch("peptide_extractor.agentic.orchestrator.ProseExtractorAgent", return_value=prose_mock),
+    ):
+        ExtractionOrchestrator(cfg).run_with_trace(blocks)
+
+    assert call_order == ["table", "figure", "prose"]
+    assert captured_prose_kwargs["tables_extracted_separately"] is True
+    summary = captured_prose_kwargs["visual_entries_summary"]
+    assert "FF: 2" in summary
+    assert "organogel" in summary
+    assert "toluene" in summary
+    assert "nanosphere" in summary
+
+
+def test_sandbox_flags_missing_registered_alias_as_error():
+    aliases = [
+        PeptideAlias(label="1a", sequence="FF", n_terminal="Fmoc", c_terminal="Free"),
+        PeptideAlias(label="1b", sequence="Ac-KLVFF-NH2"),
+    ]
+    entries = [
+        PeptideLLMEntry(
+            sequence="FF",
+            n_terminal="Fmoc",
+            c_terminal="Free",
+            type=PeptideAssemblyType.HYDROGEL,
+            solution="H2O",
+        )
+    ]
+    _, report = sanitize_and_validate_entries(entries, aliases=aliases)
+    assert report.has_errors is True
+    missing_issues = [
+        i for i in report.issues if i.severity == "error" and i.field == "sequence" and not i.auto_fixed
+    ]
+    assert len(missing_issues) == 1
+    assert "1b" in missing_issues[0].message
+    assert "KLVFF" in missing_issues[0].message
+
+
+def test_sandbox_merges_cosolvent_and_dispersion_medium_without_bogus_ratio():
+    raw = [
+        PeptideLLMEntry(
+            sequence="FF",
+            type=PeptideAssemblyType.HYDROGEL,
+            solution="water",
+            solvent="DMSO",
+            volume_ratio=[1],
+        ),
+        PeptideLLMEntry(
+            sequence="KLVFF",
+            type=PeptideAssemblyType.FIBER,
+            solution="DMSO",
+            solvent="water",
+        ),
+        PeptideLLMEntry(
+            sequence="VQIVYK",
+            type=PeptideAssemblyType.HYDROGEL,
+            solution="H2O",
+            solvent="H2O + NaCl",
+        ),
+    ]
+    cleaned, _ = sanitize_and_validate_entries(raw)
+    assert cleaned[0].solution == "DMSO/H2O"
+    assert cleaned[0].volume_ratio is None
+    assert cleaned[1].solution == "DMSO/H2O"
+    assert cleaned[1].volume_ratio is None
+    # Aqueous salt additive is NOT falsely merged as a binary solvent
+    assert cleaned[2].solution == "H2O"
+    assert cleaned[2].solvent == "H2O + NaCl"
+    assert cleaned[2].volume_ratio == [1]
+
+
+def test_expanded_mw_residues_and_caps():
+    # Ornithine (O) and Norleucine (X)
+    mw_ox = estimate_peptide_mw("OX")
+    assert mw_ox is not None
+    assert abs(mw_ox - (114.1472 + 113.1594 + 18.0153)) < 0.01
+
+    # Terminal cap alias normalization inside estimate_peptide_mw
+    mw_ac_short = estimate_peptide_mw("FF", n_terminal="Ac", c_terminal="NH2")
+    mw_ac_canon = estimate_peptide_mw("FF", n_terminal="Acetylation", c_terminal="Amidation")
+    assert mw_ac_short == mw_ac_canon
+
+    # Expanded N/C caps
+    mw_nap = estimate_peptide_mw("FF", n_terminal="2-naphthaleneacetic acid")
+    mw_nap_short = estimate_peptide_mw("FF", n_terminal="Nap")
+    assert mw_nap == mw_nap_short
+    assert mw_nap > estimate_peptide_mw("FF") + 168.0
+
+    mw_palm = estimate_peptide_mw("FF", n_terminal="palmitoyl", c_terminal="hexadecylamide")
+    assert mw_palm is not None
+    assert abs(mw_palm - (estimate_peptide_mw("FF") + 238.4088 + 222.4130)) < 0.01
+    assert normalize_terminal_cap("2-naphthaleneacetic acid", is_n_term=True) == "Nap"
+    assert normalize_terminal_cap("naphthalene", is_n_term=True) == "Nap"

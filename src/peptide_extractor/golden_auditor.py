@@ -16,8 +16,9 @@ import json
 import logging
 import re
 import time
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -45,10 +46,13 @@ from peptide_extractor.llm import LLMController
 from peptide_extractor.parsers import (
     Node,
     ParagraphNode,
+    RootNode,
     SectionNode,
+    SentenceNode,
     TableNode,
     get_node_by_id,
     parse_document,
+    to_llm_string,
 )
 from peptide_extractor.utils import retry_on_external_error
 
@@ -69,31 +73,59 @@ DEFAULT_AUDIT_FIELDS: tuple[str, ...] = (
     "detection_method",
 )
 
-FIELD_ADJUDICATOR_SYSTEM_PROMPT = """
+TARGET_SCHEMA_CONVENTIONS = """
+Target Database Schema Conventions (CRITICAL — read carefully before judging):
+1. `sequence` contains ONLY uppercase 1-letter canonical amino acid codes (e.g. `FF`, `KLVFF`, `EF`). Non-canonical or stereochemical residue descriptors such as `ΔPhe` / `dehydrophenylalanine` / `D-Phe` map to `F`, `D-Ala` -> `A`, etc. N- and C-terminal modifications (`Fmoc`, `Boc`, `Nap` / `2-naphthaleneacetic acid`, `Octyl-NDI`, `Ferrocene`, `Amidation`, `Methyl ester`, `Hexadecylamide`, etc.) are intentionally separated into `n_terminal` and `c_terminal`. NEVER mark an entry as hallucinated just because `NapFFKK` is represented as `sequence="FFKK", n_terminal="2-naphthaleneacetic acid"` or `Glu-ΔPhe` as `sequence="EF"`.
+2. `peptide_concentration` is strictly standardized to `mg/ml` (using molecular weight including N-/C-terminal caps, where `1 wt% = 10 mg/ml`). If the paper states `1 mg/mL` and the golden dataset recorded `30.68` (an mM value or wrong unit), `llm_correct_golden_wrong` is the right verdict.
+3. `type="organogel"` is used for gels formed in organic solvents (toluene, chlorobenzene, hexane, chloroform, etc.) and `type="hydrogel"` is used for gels formed in water or aqueous buffers.
+""".strip()
+
+FIELD_ADJUDICATOR_SYSTEM_PROMPT = f"""
 You are an impartial scientific curation adjudicator auditing a disagreement between:
 - A manually curated golden-dataset record (from SAPDB / PeptideMiner)
 - An LLM-extracted record
 
-You are given the field name, peptide sequence, both values, and the resolved source evidence (verbatim quote and/or table image) from the original paper.
+{TARGET_SCHEMA_CONVENTIONS}
+
+You are given the paper metadata (title/abstract when available), field name, peptide sequence, both values, and the resolved source evidence (verbatim quote and/or table image) from the original paper.
 
 Choose EXACTLY ONE verdict:
-- `llm_correct_golden_wrong`: The paper evidence clearly supports the LLM value and contradicts the golden-dataset value (e.g., typo, wrong unit, or misread table cell in the curated DB).
+- `llm_correct_golden_wrong`: The paper evidence clearly supports the LLM value (under the target schema conventions above) and contradicts the golden-dataset value (e.g., typo, wrong unit such as mM instead of mg/ml, misclassified hydrogel vs organogel, or misread table cell in the curated DB).
 - `golden_correct_llm_wrong`: The paper evidence clearly supports the golden-dataset value and the LLM extracted the wrong value.
-- `equivalent_normalization`: Both values are scientifically equivalent ways of writing the same experimental condition (e.g., "EtOAc" vs "ethyl acetate", "H2O" vs "water", "RT" vs "25.0").
+- `equivalent_normalization`: Both values are scientifically equivalent ways of writing the same experimental condition (e.g., "EtOAc" vs "ethyl acetate", "H2O" vs "water", "RT" vs "25.0", "Nap" vs "2-naphthaleneacetic acid").
 - `ambiguous_needs_human`: The provided evidence snippet does not contain enough information to conclusively determine which value is right.
 
 Provide a confidence score in [0.0, 1.0] and a concise 1–2 sentence reason citing the exact evidence.
 """
 
-UNMATCHED_ENTRY_ADJUDICATOR_SYSTEM_PROMPT = """
+UNMATCHED_ENTRY_ADJUDICATOR_SYSTEM_PROMPT = f"""
 You are an impartial scientific curation adjudicator auditing an LLM-extracted peptide self-assembly entry that does NOT appear in the manually curated golden dataset (SAPDB / PeptideMiner).
 
-You are given the LLM entry details and the resolved source evidence (verbatim quote and/or table image) from the original paper.
+{TARGET_SCHEMA_CONVENTIONS}
+
+You are given the paper metadata (title/abstract when available), the LLM entry details, and the resolved source evidence (verbatim quote and/or table image) from the original paper.
 
 Choose EXACTLY ONE verdict:
-- `valid_uncurated_in_golden`: The paper genuinely reports an experimental test of this peptide under these conditions, and the golden dataset simply omitted it.
+- `valid_uncurated_in_golden`: The paper genuinely reports an experimental test of this peptide under these conditions (accounting for canonical 1-letter sequence mapping and separate `n_terminal`/`c_terminal` caps), and the golden dataset simply omitted it.
 - `hallucinated_or_out_of_scope`: The entry is hallucinated, misread, or refers only to cited prior literature rather than an experiment performed in this paper.
 - `ambiguous_needs_human`: The provided evidence snippet does not conclusively confirm or refute the entry.
+
+Provide a confidence score in [0.0, 1.0] and a concise 1–2 sentence reason citing the exact evidence.
+"""
+
+MANUAL_ONLY_ADJUDICATOR_SYSTEM_PROMPT = f"""
+You are an impartial scientific curation adjudicator auditing a manually curated golden-dataset entry (from SAPDB / PeptideMiner) that had NO matching LLM-extracted entry.
+
+{TARGET_SCHEMA_CONVENTIONS}
+
+You are given the paper metadata (title/abstract), a document body/methods excerpt (when available), the unmatched golden-dataset entry, and a summary of the LLM entries (including close sequence variants and their resolved evidence) extracted from the same paper.
+
+Your task is to determine whether the golden-dataset entry is a genuine experiment missed by the LLM, OR a golden-dataset curation error / sequence typo / unsubstantiated duplicate (e.g., golden sequence `VG` where the paper only tested `VE`, or `FA` where the paper only tested `FF`, or a cited/out-of-scope peptide).
+
+Choose EXACTLY ONE verdict:
+- `golden_wrong_or_unsupported`: Evidence from the paper/abstract/body and nearby LLM entries strongly indicates this golden-dataset row is a sequence typo, wrong condition/entry, or unsupported by the paper's actual experiments.
+- `golden_correct_llm_missed`: The paper evidence confirms this peptide/condition was genuinely tested in the paper and the LLM failed to extract it.
+- `ambiguous_needs_human`: The provided context does not contain enough information to conclusively determine whether the golden entry is erroneous or a true LLM miss.
 
 Provide a confidence score in [0.0, 1.0] and a concise 1–2 sentence reason citing the exact evidence.
 """
@@ -124,6 +156,18 @@ class UnmatchedEntryAdjudicationVerdict(BaseModel):
     reason: str
 
 
+class ManualOnlyEntryAdjudicationVerdict(BaseModel):
+    """Structured adjudicator output for an unmatched manual golden-only entry."""
+
+    verdict: Literal[
+        "golden_wrong_or_unsupported",
+        "golden_correct_llm_missed",
+        "ambiguous_needs_human",
+    ]
+    confidence: float = Field(ge=0.0, le=1.0)
+    reason: str
+
+
 @dataclass
 class DisagreementCandidate:
     """An unadjudicated disagreement between a golden record and an LLM record."""
@@ -134,9 +178,28 @@ class DisagreementCandidate:
     audit_type: AuditType
     field_name: str
     manual_entry: PeptideEntry | None
-    llm_entry: PeptideEntry
+    llm_entry: PeptideEntry | None
     manual_value: str | None
     llm_value: str | None
+
+
+@dataclass
+class _PreparedAuditItem:
+    """Resolved source evidence and metadata context prepared sequentially before adjudication."""
+
+    cand: DisagreementCandidate
+    pid: int | None
+    tag: str | None
+    quote: str
+    img_bytes: bytes | None
+    paper_context: str
+    llm_summary_context: str | None
+    resolution_note: str | None
+
+
+_GLOBAL_CACHE_MAX_SIZE = 64
+_GLOBAL_PARSED_TREE_CACHE: OrderedDict[tuple[int, str, str], Node] = OrderedDict()
+_GLOBAL_LLM_TEXT_CACHE: OrderedDict[tuple[int, str, str], str] = OrderedDict()
 
 
 _BRACKET_TAG_RE = re.compile(r"\[([^\[\]]+)\]")
@@ -290,17 +353,287 @@ def resolve_evidence_for_field(
     return primary_tag, "", None
 
 
+def _format_entry_summary(entry: PeptideEntry) -> str:
+    return (
+        f"seq={entry.sequence}, type={entry.type}, "
+        f"N={entry.n_terminal}, C={entry.c_terminal}, "
+        f"solution={entry.solution or entry.solvent}, "
+        f"ratio={entry.volume_ratio}, "
+        f"T={entry.temperature}, pH={entry.ph}, "
+        f"conc={entry.peptide_concentration}"
+    )
+
+
+def _levenshtein_distance(a: str, b: str) -> int:
+    if a == b:
+        return 0
+    if not a:
+        return len(b)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, start=1):
+        curr = [i]
+        for j, cb in enumerate(b, start=1):
+            cost = 0 if ca == cb else 1
+            curr.append(min(curr[-1] + 1, prev[j] + 1, prev[j - 1] + cost))
+        prev = curr
+    return prev[-1]
+
+
+def _format_paper_metadata_context(pm: PaperMetadata | None) -> str:
+    if pm is None:
+        return ""
+    parts: list[str] = []
+    if pm.title and pm.title.strip():
+        parts.append(f"Title: {pm.title.strip()}")
+    if pm.abstract and pm.abstract.strip():
+        parts.append(f"Abstract: {pm.abstract.strip()}")
+    return "\n".join(parts)
+
+
+_AA_1TO3: dict[str, str] = {
+    "A": "Ala",
+    "R": "Arg",
+    "N": "Asn",
+    "D": "Asp",
+    "C": "Cys",
+    "Q": "Gln",
+    "E": "Glu",
+    "G": "Gly",
+    "H": "His",
+    "I": "Ile",
+    "L": "Leu",
+    "K": "Lys",
+    "M": "Met",
+    "F": "Phe",
+    "P": "Pro",
+    "S": "Ser",
+    "T": "Thr",
+    "W": "Trp",
+    "Y": "Tyr",
+    "V": "Val",
+}
+
+
+def _fallback_text_search_quote(
+    full_text: str,
+    sequence: str,
+    field_name: str,
+    manual_val: str | None,
+    llm_val: str | None,
+    max_chars: int = 3000,
+) -> str:
+    """Search ``full_text`` for windows mentioning ``sequence`` (or 3-letter / field values)."""
+    if not full_text or not full_text.strip() or max_chars <= 0:
+        return ""
+
+    lines = full_text.splitlines()
+    seq_clean = re.sub(r"[^A-Za-z]", "", (sequence or "").strip()).upper()
+
+    seq_boundary_re = (
+        re.compile(rf"(?<![A-Za-z]){re.escape(seq_clean)}(?![A-Za-z])", re.IGNORECASE)
+        if seq_clean
+        else None
+    )
+    seq_upper_in_word_re = (
+        re.compile(rf"(?<![a-z]){re.escape(seq_clean)}") if seq_clean else None
+    )
+    three_letter_re = None
+    if len(seq_clean) >= 2 and all(ch in _AA_1TO3 for ch in seq_clean):
+        three_pattern = r"[-–\s]?".join(_AA_1TO3[ch] for ch in seq_clean)
+        three_letter_re = re.compile(three_pattern, re.IGNORECASE)
+
+    val_terms: list[str] = []
+    for raw_val in (manual_val, llm_val):
+        if not raw_val:
+            continue
+        if field_name == "entry":
+            for part in str(raw_val).split(","):
+                if "=" in part:
+                    _, v = part.split("=", 1)
+                    v_clean = v.strip().lower()
+                    if len(v_clean) >= 3 and v_clean not in {"none", "free", "null"}:
+                        val_terms.append(v_clean)
+        else:
+            v_clean = str(raw_val).strip().lower()
+            if len(v_clean) >= 2 and v_clean not in {"none", "free", "null"}:
+                val_terms.append(v_clean)
+    val_terms = list(dict.fromkeys(val_terms))
+
+    scored: list[tuple[int, int]] = []
+    for idx, line in enumerate(lines):
+        if not line.strip():
+            continue
+        score = 0
+        if three_letter_re and three_letter_re.search(line):
+            score += 12
+        if seq_boundary_re and seq_boundary_re.search(line):
+            score += 10
+        elif seq_upper_in_word_re and seq_upper_in_word_re.search(line):
+            score += 8
+        elif len(seq_clean) >= 4 and seq_clean.lower() in line.lower():
+            score += 6
+
+        line_lower = line.lower()
+        for term in val_terms:
+            if term in line_lower:
+                score += 2
+
+        if score > 0:
+            scored.append((score, idx))
+
+    if not scored:
+        cleaned = re.sub(r"\n{3,}", "\n\n", full_text).strip()
+        return cleaned[:max_chars].rstrip()
+
+    # Prioritize highest-scoring hits (and earlier lines on ties), building +/-2 line windows
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    chosen_ranges: list[tuple[int, int]] = []
+    total_est = 0
+    for _, idx in scored:
+        start = max(0, idx - 2)
+        end = min(len(lines), idx + 3)
+        window_text = "\n".join(lines[start:end]).strip()
+        if not window_text:
+            continue
+        # Estimate incremental budget
+        est_add = len(window_text) + (5 if chosen_ranges else 0)
+        if chosen_ranges and total_est + est_add > max_chars:
+            continue
+        chosen_ranges.append((start, end))
+        total_est += est_add
+        if total_est >= max_chars:
+            break
+
+    # Merge overlapping or adjacent windows in document order
+    chosen_ranges.sort()
+    merged: list[tuple[int, int]] = []
+    for start, end in chosen_ranges:
+        if merged and start <= merged[-1][1] + 1:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+
+    snippets = ["\n".join(lines[s:e]).strip() for s, e in merged]
+    combined = "\n...\n".join(s for s in snippets if s)
+    if len(combined) > max_chars:
+        return combined[:max_chars].rstrip()
+    return combined
+
+
+def _parse_pdf_with_pymupdf_fallback(raw: bytes | str | Path) -> RootNode | None:
+    """Extract plain per-page text into a lightweight RootNode when GROBID is unavailable."""
+    try:
+        import fitz  # PyMuPDF
+    except ImportError:
+        return None
+
+    doc = None
+    try:
+        if isinstance(raw, bytes):
+            doc = fitz.open(stream=raw, filetype="pdf")
+        else:
+            doc = fitz.open(str(raw))
+
+        root = RootNode("root", "")
+        for page_idx, page in enumerate(doc, start=1):
+            page_text = (page.get_text("text") or "").strip()
+            if not page_text:
+                continue
+            sec_id = f"pdf-page-{page_idx}"
+            sec = SectionNode(sec_id, f"Page {page_idx}", "root")
+            chunks = [
+                re.sub(r"[ \t]+", " ", chunk).strip()
+                for chunk in re.split(r"\n\s*\n", page_text)
+                if chunk.strip()
+            ]
+            if not chunks:
+                chunks = [page_text]
+            for p_idx, chunk in enumerate(chunks):
+                p_id = f"{sec_id}/p-{p_idx}"
+                p_node = ParagraphNode(p_id, chunk, sec_id)
+                p_node.children.append(SentenceNode(f"{p_id}/s-0", chunk, p_id))
+                sec.children.append(p_node)
+            root.children.append(sec)
+        return root if root.children else None
+    except Exception:
+        return None
+    finally:
+        if doc is not None:
+            try:
+                doc.close()
+            except Exception:
+                pass
+
+
+def _extract_document_body_excerpt(tree: Node | None, max_chars: int = 2500) -> str:
+    if tree is None:
+        return ""
+    text = to_llm_string(tree) if isinstance(tree, RootNode) else to_llm_string(tree)  # type: ignore[arg-type]
+    cleaned = re.sub(r"\n{3,}", "\n\n", text).strip()
+    if len(cleaned) <= max_chars:
+        return cleaned
+    return cleaned[:max_chars].rstrip() + "\n...[truncated]"
+
+
+def _build_llm_entries_summary_for_pmid(
+    pmid_llm_entries: Sequence[PeptideEntry],
+    target_sequence: str,
+    trees: Sequence[Node],
+    *,
+    max_entries: int = 8,
+) -> str:
+    if not pmid_llm_entries:
+        return "(No LLM entries were extracted for this PMID.)"
+
+    target_upper = target_sequence.upper()
+    ranked = sorted(
+        pmid_llm_entries,
+        key=lambda e: (
+            _levenshtein_distance(target_upper, e.sequence.upper()),
+            abs(len(target_upper) - len(e.sequence)),
+            e.sequence.upper(),
+        ),
+    )
+
+    lines: list[str] = []
+    for idx, l_entry in enumerate(ranked[:max_entries], start=1):
+        line = f"{idx}. {_format_entry_summary(l_entry)}"
+        snippet = ""
+        tag = None
+        for tree in trees:
+            cand_tag, cand_quote, _ = resolve_evidence_for_field(
+                tree, l_entry.evidence_span, "sequence"
+            )
+            if cand_quote:
+                tag = cand_tag
+                snippet = cand_quote.replace("\n", " ").strip()
+                break
+        if snippet:
+            if len(snippet) > 260:
+                snippet = snippet[:260].rstrip() + "..."
+            line += f" | Evidence {tag or ''}: {snippet}"
+        lines.append(line)
+
+    if len(ranked) > max_entries:
+        lines.append(f"... ({len(ranked) - max_entries} additional LLM entries omitted)")
+    return "\n".join(lines)
+
+
 def collect_disagreements(
     manual_entries: Sequence[PeptideEntry],
     llm_entries: Sequence[PeptideEntry],
     *,
     fields: Sequence[str] = DEFAULT_AUDIT_FIELDS,
     include_unmatched_llm: bool = True,
+    include_unmatched_manual: bool = False,
     max_field_mismatches_per_pmid: int | None = 25,
     max_unmatched_per_pmid: int | None = 10,
+    max_unmatched_manual_per_pmid: int | None = 15,
     min_similarity: float = 0.1,
 ) -> list[DisagreementCandidate]:
-    """Collect field-level mismatches on matched pairs plus unmatched LLM-only entries."""
+    """Collect field-level mismatches on matched pairs plus optional unmatched LLM/manual entries."""
     m_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
     for e in manual_entries:
         m_by_ps[(e.pmid, e.sequence.upper())].append(e)
@@ -311,11 +644,12 @@ def collect_disagreements(
 
     field_counts: dict[str, int] = defaultdict(int)
     unmatched_counts: dict[str, int] = defaultdict(int)
+    unmatched_manual_counts: dict[str, int] = defaultdict(int)
     candidates: list[DisagreementCandidate] = []
 
     for key in sorted(set(m_by_ps.keys()) | set(l_by_ps.keys())):
         pmid, seq = key
-        pairs, _, unmatched_l = _match_entries_for_sequence(
+        pairs, unmatched_m, unmatched_l = _match_entries_for_sequence(
             m_by_ps.get(key, []),
             l_by_ps.get(key, []),
             min_similarity=min_similarity,
@@ -358,13 +692,6 @@ def collect_disagreements(
                     and unmatched_counts[pmid] >= max_unmatched_per_pmid
                 ):
                     break
-                summary_val = (
-                    f"seq={l_entry.sequence}, type={l_entry.type}, "
-                    f"N={l_entry.n_terminal}, C={l_entry.c_terminal}, "
-                    f"solution={l_entry.solution or l_entry.solvent}, "
-                    f"T={l_entry.temperature}, pH={l_entry.ph}, "
-                    f"conc={l_entry.peptide_concentration}"
-                )
                 candidates.append(
                     DisagreementCandidate(
                         pmid=pmid,
@@ -375,10 +702,32 @@ def collect_disagreements(
                         manual_entry=None,
                         llm_entry=l_entry,
                         manual_value=None,
-                        llm_value=summary_val,
+                        llm_value=_format_entry_summary(l_entry),
                     )
                 )
                 unmatched_counts[pmid] += 1
+
+        if include_unmatched_manual:
+            for m_entry in unmatched_m:
+                if (
+                    max_unmatched_manual_per_pmid is not None
+                    and unmatched_manual_counts[pmid] >= max_unmatched_manual_per_pmid
+                ):
+                    break
+                candidates.append(
+                    DisagreementCandidate(
+                        pmid=pmid,
+                        paper_id=m_entry.paper_id,
+                        sequence=seq,
+                        audit_type=AuditType.MANUAL_ONLY_ENTRY,
+                        field_name="entry",
+                        manual_entry=m_entry,
+                        llm_entry=None,
+                        manual_value=_format_entry_summary(m_entry),
+                        llm_value=None,
+                    )
+                )
+                unmatched_manual_counts[pmid] += 1
 
     return candidates
 
@@ -401,11 +750,48 @@ def adjudicate_candidate(
     image_bytes: bytes | None,
     field_adjudicator: LLMController,
     unmatched_adjudicator: LLMController,
+    manual_only_adjudicator: LLMController | None = None,
+    paper_context: str | None = None,
+    llm_summary_context: str | None = None,
     resolution_note: str | None = None,
     max_retries: int = 0,
     retry_delay: float = 2.0,
 ) -> tuple[DisagreementVerdict, float | None, str]:
     """Run the independent Adjudicator LLM/VLM on a single disagreement candidate."""
+    if candidate.audit_type == AuditType.MANUAL_ONLY_ENTRY:
+        if manual_only_adjudicator is None:
+            raise ValueError(
+                "manual_only_adjudicator must be provided when adjudicating MANUAL_ONLY_ENTRY candidates."
+            )
+        if not source_quote and not image_bytes and not paper_context and not llm_summary_context:
+            return (
+                DisagreementVerdict.AMBIGUOUS_NEEDS_HUMAN,
+                0.0,
+                resolution_note
+                or "No paper metadata, document text, or LLM summary context available for manual-only entry.",
+            )
+        sections = [f"PMID: {candidate.pmid}"]
+        if paper_context:
+            sections.append(f"Paper Metadata Context (Title & Abstract):\n{paper_context}")
+        sections.append(f"Unmatched Golden Dataset (Manual) Entry: {candidate.manual_value}")
+        if llm_summary_context:
+            sections.append(f"LLM Entries Extracted on Same PMID:\n{llm_summary_context}")
+        if source_quote:
+            sections.append(f"Document Body/Methods Excerpt:\n{source_quote}")
+        elif image_bytes:
+            sections.append("Document Excerpt: (see attached image)")
+        prompt_text = "\n\n".join(sections)
+        payload = _build_adjudicator_payload(prompt_text, image_bytes)
+        res_m: ManualOnlyEntryAdjudicationVerdict = retry_on_external_error(
+            manual_only_adjudicator.extract_peptides,
+            payload,
+            stream=False,
+            max_retries=max_retries,
+            retry_delay=retry_delay,
+            context=f"audit manual_only {candidate.pmid}/{candidate.sequence}",
+        )
+        return DisagreementVerdict(res_m.verdict), res_m.confidence, res_m.reason
+
     if not source_quote and not image_bytes:
         return (
             DisagreementVerdict.AMBIGUOUS_NEEDS_HUMAN,
@@ -414,8 +800,15 @@ def adjudicate_candidate(
             or f"Could not resolve evidence tag '{evidence_tag}' in source document.",
         )
 
+    meta_prefix = (
+        f"Paper Metadata Context (Title & Abstract):\n{paper_context}\n\n"
+        if paper_context
+        else ""
+    )
+
     if candidate.audit_type == AuditType.FIELD_MISMATCH:
         prompt_text = (
+            f"{meta_prefix}"
             f"PMID: {candidate.pmid}\n"
             f"Peptide Sequence: {candidate.sequence}\n"
             f"Field: {candidate.field_name}\n"
@@ -436,6 +829,7 @@ def adjudicate_candidate(
         return DisagreementVerdict(res.verdict), res.confidence, res.reason
 
     prompt_text = (
+        f"{meta_prefix}"
         f"PMID: {candidate.pmid}\n"
         f"Unmatched LLM Entry: {candidate.llm_value}\n"
         f"Cited Evidence Tag: {evidence_tag or 'None'}\n"
@@ -592,8 +986,10 @@ def audit_run_against_golden(
     base_url: str | None = None,
     fields: Sequence[str] = DEFAULT_AUDIT_FIELDS,
     include_unmatched_llm: bool = True,
+    include_unmatched_manual: bool = False,
     max_field_mismatches_per_pmid: int | None = 25,
     max_unmatched_per_pmid: int | None = 10,
+    max_unmatched_manual_per_pmid: int | None = 15,
     min_similarity: float = 0.1,
     save: bool = True,
     audit_run_identifier: int | None = None,
@@ -601,13 +997,16 @@ def audit_run_against_golden(
     export_csv_path: str | Path | None = None,
     max_retries: int = 0,
     retry_delay: float = 2.0,
+    max_concurrency: int = 8,
     session: Session | None = None,
 ) -> tuple[list[GoldenDisagreementAudit], str]:
     """Audit disagreements between an LLM run and golden manual entries against source papers.
 
     Resolves each entry's ``evidence_span`` tag via ``parsers.parse_document`` +
-    ``get_node_by_id``, runs an independent Adjudicator LLM/VLM, optionally persists
-    ``GoldenDisagreementAudit`` rows to the database, and optionally exports Markdown/CSV reports.
+    ``get_node_by_id``, enriches prompts with ``PaperMetadata`` (title & abstract) and
+    context for unmatched manual entries, runs an independent Adjudicator LLM/VLM,
+    optionally persists ``GoldenDisagreementAudit`` rows to the database, and optionally
+    exports Markdown/CSV reports.
 
     Args:
         content_format: Optional ``"pdf"`` or ``"xml"`` to force a specific ``PaperContent`` format.
@@ -615,6 +1014,8 @@ def audit_run_against_golden(
             (preferring ``"pdf"`` for multimodal/factored/agentic runs and falling back to ``"xml"``).
         grobid_url: Optional GROBID server URL passed to ``parse_document`` when parsing PDFs.
         pdf_backend: PDF parsing backend passed to ``parse_document`` (default ``"grobid"``).
+        include_unmatched_manual: Whether to also audit unmatched golden-dataset entries
+            (``AuditType.MANUAL_ONLY_ENTRY``) to detect golden sequence typos or omissions.
     """
     resolved_audit_run_id = audit_run_identifier or int(time.time())
     normalized_format = content_format.strip().lower() if content_format else None
@@ -633,6 +1034,15 @@ def audit_run_against_golden(
         system_prompt=UNMATCHED_ENTRY_ADJUDICATOR_SYSTEM_PROMPT,
         base_url=base_url,
     )
+    manual_only_adjudicator: LLMController | None = None
+    if include_unmatched_manual:
+        manual_only_adjudicator = LLMController(
+            provider=provider,
+            model_name=model_name,
+            structured_output=ManualOnlyEntryAdjudicationVerdict,
+            system_prompt=MANUAL_ONLY_ADJUDICATOR_SYSTEM_PROMPT,
+            base_url=base_url,
+        )
 
     def _run(s: Session) -> tuple[list[GoldenDisagreementAudit], str]:
         m_stmt = select(PeptideEntry).where(
@@ -656,59 +1066,157 @@ def audit_run_against_golden(
             llm_entries,
             fields=fields,
             include_unmatched_llm=include_unmatched_llm,
+            include_unmatched_manual=include_unmatched_manual,
             max_field_mismatches_per_pmid=max_field_mismatches_per_pmid,
             max_unmatched_per_pmid=max_unmatched_per_pmid,
+            max_unmatched_manual_per_pmid=max_unmatched_manual_per_pmid,
             min_similarity=min_similarity,
         )
 
+        llm_entries_by_pmid: dict[str, list[PeptideEntry]] = defaultdict(list)
+        run_extraction_method: Any = None
+        for le in llm_entries:
+            llm_entries_by_pmid[le.pmid].append(le)
+            if run_extraction_method is None and le.extraction_method is not None:
+                run_extraction_method = le.extraction_method
+
         # Caches to avoid redundant DB lookups, blob downloads, or GROBID calls
-        pmid_to_paper_id: dict[str, int | None] = {}
+        pmid_to_meta: dict[str, PaperMetadata | None] = {}
         contents_by_paper: dict[int, list[PaperContent]] = {}
         # Maps PaperContent.id (or object id fallback) -> (parsed_tree, error_msg)
         parsed_cache: dict[int, tuple[Node | None, str | None]] = {}
+        llm_text_cache: dict[int, str] = {}
         audits: list[GoldenDisagreementAudit] = []
+
+        bind = s.get_bind()
+        if bind is None:
+            db_key = f"session:{id(s)}"
+        else:
+            url_str = str(bind.url)
+            db_key = f"mem:{id(bind)}" if ":memory:" in url_str else url_str
+
+        def _global_cache_key(pc: PaperContent) -> tuple[int, str, str] | None:
+            if pc.id is None:
+                return None
+            fmt = (pc.format or "auto").lower()
+            return (
+                pc.id,
+                fmt,
+                f"{db_key}|{pdf_backend}|{grobid_url or ''}|{id(parse_document)}",
+            )
 
         def _get_or_parse_tree(pc: PaperContent) -> tuple[Node | None, str | None]:
             cache_key = pc.id if pc.id is not None else id(pc)
             if cache_key in parsed_cache:
                 return parsed_cache[cache_key]
+
+            g_key = _global_cache_key(pc)
+            if g_key is not None and g_key in _GLOBAL_PARSED_TREE_CACHE:
+                _GLOBAL_PARSED_TREE_CACHE.move_to_end(g_key)
+                parsed_cache[cache_key] = (_GLOBAL_PARSED_TREE_CACHE[g_key], None)
+                return parsed_cache[cache_key]
+
             try:
                 raw = pc.get_content()
                 fmt = (pc.format or "auto").lower()
-                tree = parse_document(
-                    raw,
-                    format=fmt,
-                    grobid_url=grobid_url,
-                    backend=pdf_backend,
-                    crop_pdf_tables=(fmt == "pdf"),
-                    crop_pdf_images=(fmt == "pdf"),
-                )
-                parsed_cache[cache_key] = (tree, None)
-            except (ValueError, RuntimeError, OSError, requests.RequestException) as e:
+                try:
+                    tree = parse_document(
+                        raw,
+                        format=fmt,
+                        grobid_url=grobid_url,
+                        backend=pdf_backend,
+                        crop_pdf_tables=(fmt == "pdf"),
+                        crop_pdf_images=(fmt == "pdf"),
+                    )
+                    parsed_cache[cache_key] = (tree, None)
+                    if g_key is not None:
+                        _GLOBAL_PARSED_TREE_CACHE[g_key] = tree
+                        _GLOBAL_PARSED_TREE_CACHE.move_to_end(g_key)
+                        while len(_GLOBAL_PARSED_TREE_CACHE) > _GLOBAL_CACHE_MAX_SIZE:
+                            _GLOBAL_PARSED_TREE_CACHE.popitem(last=False)
+                except (
+                    ConnectionError,
+                    ValueError,
+                    RuntimeError,
+                    OSError,
+                    requests.RequestException,
+                ) as parse_exc:
+                    if fmt == "pdf":
+                        fallback_tree = _parse_pdf_with_pymupdf_fallback(raw)
+                        if fallback_tree is not None:
+                            logger.warning(
+                                f"PDF parse_document failed for PaperContent {pc.id} "
+                                f"(paper {pc.paper_id}): {parse_exc}. Using PyMuPDF text fallback."
+                            )
+                            # Cache only per-run (not globally) so starting GROBID later works immediately
+                            parsed_cache[cache_key] = (fallback_tree, None)
+                            return parsed_cache[cache_key]
+                    raise parse_exc
+            except (
+                ConnectionError,
+                ValueError,
+                RuntimeError,
+                OSError,
+                requests.RequestException,
+            ) as e:
                 err_msg = f"{pc.format or 'unknown'}: {e}"
-                logger.warning(f"Could not parse PaperContent {pc.id} for paper {pc.paper_id}: {e}")
+                logger.warning(
+                    f"Could not parse PaperContent {pc.id} for paper {pc.paper_id}: {e}"
+                )
                 parsed_cache[cache_key] = (None, err_msg)
             return parsed_cache[cache_key]
 
+        def _get_or_build_llm_text(pc: PaperContent, tree: Node) -> str:
+            cache_key = pc.id if pc.id is not None else id(pc)
+            if cache_key in llm_text_cache:
+                return llm_text_cache[cache_key]
+            g_key = _global_cache_key(pc)
+            if g_key is not None and g_key in _GLOBAL_PARSED_TREE_CACHE:
+                if g_key in _GLOBAL_LLM_TEXT_CACHE:
+                    _GLOBAL_LLM_TEXT_CACHE.move_to_end(g_key)
+                    llm_text_cache[cache_key] = _GLOBAL_LLM_TEXT_CACHE[g_key]
+                    return llm_text_cache[cache_key]
+            text = to_llm_string(tree)  # type: ignore[arg-type]
+            llm_text_cache[cache_key] = text
+            if g_key is not None and g_key in _GLOBAL_PARSED_TREE_CACHE:
+                _GLOBAL_LLM_TEXT_CACHE[g_key] = text
+                _GLOBAL_LLM_TEXT_CACHE.move_to_end(g_key)
+                while len(_GLOBAL_LLM_TEXT_CACHE) > _GLOBAL_CACHE_MAX_SIZE:
+                    _GLOBAL_LLM_TEXT_CACHE.popitem(last=False)
+            return text
+
+        def _get_paper_meta(pmid_val: str, fallback_pid: int | None) -> PaperMetadata | None:
+            if pmid_val in pmid_to_meta:
+                return pmid_to_meta[pmid_val]
+            pm = (
+                s.exec(select(PaperMetadata).where(PaperMetadata.pmid == pmid_val)).first()
+                if pmid_val
+                else None
+            )
+            if pm is None and fallback_pid is not None:
+                pm = s.get(PaperMetadata, fallback_pid)
+            pmid_to_meta[pmid_val] = pm
+            return pm
+
+        prepared_items: list[_PreparedAuditItem] = []
+
         for cand in candidates:
-            pid = cand.paper_id
-            if pid is None and cand.pmid:
-                if cand.pmid not in pmid_to_paper_id:
-                    pm = s.exec(
-                        select(PaperMetadata).where(PaperMetadata.pmid == cand.pmid)
-                    ).first()
-                    pmid_to_paper_id[cand.pmid] = pm.id if pm is not None else None
-                pid = pmid_to_paper_id[cand.pmid]
+            pm = _get_paper_meta(cand.pmid, cand.paper_id)
+            pid = cand.paper_id if cand.paper_id is not None else (pm.id if pm is not None else None)
+            paper_context = _format_paper_metadata_context(pm)
 
             tag: str | None = None
             quote = ""
             img_bytes: bytes | None = None
             resolution_note: str | None = None
+            llm_summary_context: str | None = None
+            parsed_trees: list[Node] = []
 
             if pid is None:
-                tag, quote, img_bytes = resolve_evidence_for_field(
-                    None, cand.llm_entry.evidence_span, cand.field_name
-                )
+                if cand.llm_entry is not None:
+                    tag, quote, img_bytes = resolve_evidence_for_field(
+                        None, cand.llm_entry.evidence_span, cand.field_name
+                    )
                 resolution_note = f"No paper_id or PaperMetadata found for PMID {cand.pmid}."
             else:
                 if pid not in contents_by_paper:
@@ -717,27 +1225,61 @@ def audit_run_against_golden(
                         filters["format"] = normalized_format
                     contents_by_paper[pid] = get_paper_contents(session=s, **filters)
 
+                preferred_method = (
+                    getattr(cand.llm_entry, "extraction_method", None)
+                    if cand.llm_entry is not None
+                    else run_extraction_method
+                )
                 pc_rows = _order_paper_contents(
                     contents_by_paper[pid],
-                    getattr(cand.llm_entry, "extraction_method", None),
+                    preferred_method,
                 )
 
                 if not pc_rows:
-                    tag, quote, img_bytes = resolve_evidence_for_field(
-                        None, cand.llm_entry.evidence_span, cand.field_name
-                    )
+                    if cand.llm_entry is not None:
+                        tag, quote, img_bytes = resolve_evidence_for_field(
+                            None, cand.llm_entry.evidence_span, cand.field_name
+                        )
                     resolution_note = (
                         f"No PaperContent found in DB for paper_id={pid} "
                         f"(format={normalized_format or 'any'})."
                     )
-                else:
-                    parse_errors: list[str] = []
-                    tried_formats: list[str] = []
+                elif cand.audit_type == AuditType.MANUAL_ONLY_ENTRY:
+                    parse_errors = []
                     for pc in pc_rows:
                         tree, err_msg = _get_or_parse_tree(pc)
                         if err_msg is not None:
                             parse_errors.append(err_msg)
                             continue
+                        if tree is not None:
+                            parsed_trees.append(tree)
+                            if not quote:
+                                raw_text = _get_or_build_llm_text(pc, tree)
+                                cleaned = re.sub(r"\n{3,}", "\n\n", raw_text).strip()
+                                quote = (
+                                    cleaned
+                                    if len(cleaned) <= 2500
+                                    else cleaned[:2500].rstrip() + "\n...[truncated]"
+                                )
+                    if parsed_trees:
+                        tag = "[body_excerpt]"
+                    elif parse_errors:
+                        resolution_note = (
+                            f"Failed to parse source document for paper_id={pid}: "
+                            f"{'; '.join(parse_errors)}"
+                        )
+                else:
+                    assert cand.llm_entry is not None
+                    parse_errors = []
+                    tried_formats: list[str] = []
+                    parsed_pc_trees: list[tuple[PaperContent, Node]] = []
+                    for pc in pc_rows:
+                        tree, err_msg = _get_or_parse_tree(pc)
+                        if err_msg is not None:
+                            parse_errors.append(err_msg)
+                            continue
+                        if tree is not None:
+                            parsed_pc_trees.append((pc, tree))
                         tried_formats.append(pc.format or "unknown")
                         cand_tag, cand_quote, cand_img = resolve_evidence_for_field(
                             tree, cand.llm_entry.evidence_span, cand.field_name
@@ -747,6 +1289,23 @@ def audit_run_against_golden(
                         if cand_quote or cand_img:
                             tag, quote, img_bytes = cand_tag, cand_quote, cand_img
                             break
+
+                    if not quote and not img_bytes and tried_formats and parsed_pc_trees:
+                        full_text_parts = [
+                            text
+                            for pc, tree in parsed_pc_trees
+                            if (text := _get_or_build_llm_text(pc, tree)).strip()
+                        ]
+                        if full_text_parts:
+                            quote = _fallback_text_search_quote(
+                                "\n\n".join(full_text_parts),
+                                cand.sequence,
+                                cand.field_name,
+                                cand.manual_value,
+                                cand.llm_value,
+                            )
+                            if quote:
+                                tag = tag or "[fulltext-search]"
 
                     if not quote and not img_bytes:
                         if not tried_formats and parse_errors:
@@ -765,30 +1324,68 @@ def audit_run_against_golden(
                                 f"(tried formats: {', '.join(tried_formats)})."
                             )
 
-            verdict, confidence, reason = adjudicate_candidate(
-                cand,
-                evidence_tag=tag,
-                source_quote=quote,
-                image_bytes=img_bytes,
+            if cand.audit_type == AuditType.MANUAL_ONLY_ENTRY:
+                llm_summary_context = _build_llm_entries_summary_for_pmid(
+                    llm_entries_by_pmid.get(cand.pmid, []),
+                    cand.sequence,
+                    parsed_trees,
+                )
+
+            prepared_items.append(
+                _PreparedAuditItem(
+                    cand=cand,
+                    pid=pid,
+                    tag=tag,
+                    quote=quote,
+                    img_bytes=img_bytes,
+                    paper_context=paper_context,
+                    llm_summary_context=llm_summary_context,
+                    resolution_note=resolution_note,
+                )
+            )
+
+        def _adjudicate_item(
+            item: _PreparedAuditItem,
+        ) -> tuple[DisagreementVerdict, float | None, str]:
+            return adjudicate_candidate(
+                item.cand,
+                evidence_tag=item.tag,
+                source_quote=item.quote,
+                image_bytes=item.img_bytes,
                 field_adjudicator=field_adjudicator,
                 unmatched_adjudicator=unmatched_adjudicator,
-                resolution_note=resolution_note,
+                manual_only_adjudicator=manual_only_adjudicator,
+                paper_context=item.paper_context,
+                llm_summary_context=item.llm_summary_context,
+                resolution_note=item.resolution_note,
                 max_retries=max_retries,
                 retry_delay=retry_delay,
             )
 
+        if max_concurrency > 1 and len(prepared_items) > 1:
+            with ThreadPoolExecutor(
+                max_workers=min(max_concurrency, len(prepared_items))
+            ) as executor:
+                adjudication_results = list(executor.map(_adjudicate_item, prepared_items))
+        else:
+            adjudication_results = [_adjudicate_item(item) for item in prepared_items]
+
+        for item, (verdict, confidence, reason) in zip(
+            prepared_items, adjudication_results
+        ):
+            cand = item.cand
             audit_row = GoldenDisagreementAudit(
                 pmid=cand.pmid,
-                paper_id=pid,
+                paper_id=item.pid,
                 manual_entry_id=cand.manual_entry.id if cand.manual_entry else None,
-                llm_entry_id=cand.llm_entry.id,
+                llm_entry_id=cand.llm_entry.id if cand.llm_entry else None,
                 sequence=cand.sequence,
                 audit_type=cand.audit_type,
                 field_name=cand.field_name,
                 manual_value=cand.manual_value,
                 llm_value=cand.llm_value,
-                evidence_tag=tag,
-                source_quote=quote or None,
+                evidence_tag=item.tag,
+                source_quote=item.quote or None,
                 verdict=verdict,
                 confidence=confidence,
                 reason=reason,

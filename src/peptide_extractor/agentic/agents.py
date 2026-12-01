@@ -56,7 +56,7 @@ You are given:
 
 RULES:
 1. Extract EVERY experimental `(peptide, condition)` combination reported in the prose/text—including negative/non-assembling controls (`type: "none"`).
-2. If tables are being extracted separately (as indicated in the prompt), emit ONLY prose-reported entries that are NOT already covered by the tables; otherwise extract ALL entries from both prose and tables.
+2. If tables/figures were already extracted separately (as indicated in the prompt), inspect the `Already Extracted Table/Figure Entries` summary and emit ONLY additional prose-reported experiments/conditions that are NOT already covered; otherwise extract ALL entries from both prose and tables.
 3. Always use the uppercase 1-letter `sequence` and separate `n_terminal` / `c_terminal` caps from the Peptide Registry.
 4. Always populate `solution` with the solvent/buffer system (e.g., "DMSO/H2O", "PBS", "toluene") and set `volume_ratio` (e.g., `[1]` for neat single solvents, `[5, 95]` for mixtures). NEVER treat encapsulated guest/cargo molecules (e.g., vitamin B12, riboflavin, hemin, insulin, dyes/drugs) as solvents or spawn separate rows for cargo encapsulation.
 5. If concentration is reported in `mM`, `uM`, `M`, or `wt%`, extract the numeric value in `peptide_concentration` AND set `peptide_concentration_unit` (e.g., `"mM"`, `"wt%"`). For numeric ranges (e.g., `20-30 min`, `pH 7.0-7.4`), record the midpoint.
@@ -78,6 +78,8 @@ CRITICAL RULES:
 4. SOLVENT & RATIO FIELDS (CRITICAL):
    - ALWAYS put the tested solvent/buffer name (from column headers or rows) into `solution` (e.g., `solution: "toluene"`, `solution: "water"`, `solution: "DMSO/PBS"`).
    - For neat single solvents, set `volume_ratio: [1]`. For solvent mixtures, set `volume_ratio` (e.g., `[5, 95]`).
+   - CARGO / ENCAPSULATION EXCLUSION: NEVER treat encapsulated guest/cargo/drug/protein molecules (e.g., vitamin B12, riboflavin, hemin, insulin, BSA, lysozyme, antibodies, dyes) as solvents in `solution` or spawn separate rows per encapsulated cargo.
+   - AQUEOUS SALT / ADDITIVE HYGIENE: When a table screens inorganic salts or buffer additives (e.g., NaCl, CaCl2, Li2SO4, NaNO3, GdL) in water, set `solution: "H2O"` and put the full salt/additive description in `solvent` (e.g., `"H2O + NaCl"`), rather than putting `"NaCl"` alone in `solution`.
 5. CONCENTRATION & TABLE DEFAULTS (CRITICAL):
    - Always check the table caption, column headers, and footnotes for the table-wide screening concentration (e.g., "tested up to 100 mg/ml", "at 10% (w/v)", "2 mM") and set `table_defaults.peptide_concentration` + `table_defaults.peptide_concentration_unit` (e.g., `"mg/ml"`, `"wt%"`, `"mM"`) so every screening cell (including non-gelling `i`/`p`/`h`/`S`/`I` cells) inherits the correct table concentration rather than a single-peptide MGC from prose.
    - Whenever a concentration is given in `% (w/v)` or `wt%` (e.g., `0.5%`, `10%`), ALWAYS set `peptide_concentration_unit: "wt%"` (1 wt% = 10 mg/ml).
@@ -114,12 +116,14 @@ REVIEWER_SYSTEM_PROMPT = """
 You are an independent scientific data verification auditor (CONSTRUCT-style Reviewer).
 You did NOT generate the candidate extraction. Your job is to critically audit the candidate peptide self-assembly entries against:
 1. The source paper text (and Peptide Registry)
-2. The deterministic chemistry & schema validation report
-3. The complete per-sequence coverage summary + detailed entry preview
+2. Any attached table or figure images (inspect every attached image carefully alongside the text!)
+3. The deterministic chemistry & schema validation report
+4. The complete per-sequence coverage summary + detailed entry preview
 
 AUDIT PROCEDURE (follow in order):
 Step 1 — Flag Specific Errors (`issues`):
 - Check for hallucinated sequences (e.g., prior-work peptides from Introduction, or broken labels left in `sequence`).
+- Inspect any attached table and figure images alongside the text and per-sequence summary to catch missed table rows, wrong solvent/concentration/phase cells, and missed or misread phase diagram points.
 - Check for misattributed conditions (wrong solvent, pH, temperature, concentration, or assembly `type`).
 - Check for missing/wrong `n_terminal` or `c_terminal` caps (e.g., paper states all peptides are C-terminally amidated `-NH2` or N-terminally `Fmoc`/`Ac` protected, yet entries leave them null or wrong).
 - Check for missing `solution`, `volume_ratio`, or `detection_method` values explicitly stated in the paper.
@@ -139,8 +143,9 @@ REFINER_SYSTEM_PROMPT = f"""
 You are a precision scientific data Refiner emitting ONLY targeted patches (`RefinerPatchResult`).
 You receive:
 1. The original paper text (and Peptide Registry)
-2. A per-sequence summary + indexed preview of current candidate entries
-3. Specific feedback from an independent Reviewer and deterministic chemistry validator
+2. Any attached table or figure images (inspect attached visuals directly to recover missed table rows, fix wrong solvent/concentration/phase cells, and verify phase diagram points)
+3. A per-sequence summary + indexed preview of current candidate entries
+4. Specific feedback from an independent Reviewer and deterministic chemistry validator
 
 CRITICAL PATCH RULES:
 1. Emit ONLY minimal, targeted changes — untouched existing entries are preserved automatically!
@@ -349,6 +354,7 @@ class ProseExtractorAgent:
         registry: EntityRegistryResult | None = None,
         tables_extracted_separately: bool = False,
         filename: str = "paper.pdf",
+        visual_entries_summary: str = "",
     ) -> PeptideExtractionResult:
         if isinstance(paper_input, (bytes, Path)):
             return retry_on_external_error(
@@ -361,11 +367,20 @@ class ProseExtractorAgent:
                 context=f"agentic prose extractor {filename}",
             )
 
-        scope_note = (
-            "Tables are being extracted separately from images—extract ONLY prose-reported entries not covered by tables."
-            if tables_extracted_separately
-            else "Extract ALL experimental entries reported anywhere in the text and inline tables."
-        )
+        has_visual_summary = bool(visual_entries_summary and visual_entries_summary.strip())
+        if tables_extracted_separately:
+            scope_note = (
+                "Tables were already extracted from images—extract ONLY additional prose-reported "
+                "entries/conditions that are NOT already covered in the Already Extracted Table/Figure Entries below."
+            )
+        elif has_visual_summary:
+            scope_note = (
+                "Figure entries were already extracted—extract ALL experimental entries from prose "
+                "and inline tables, avoiding duplicates of the Already Extracted Table/Figure Entries below."
+            )
+        else:
+            scope_note = "Extract ALL experimental entries reported anywhere in the text and inline tables."
+
         reg_summary = (
             format_entity_registry_summary(registry.peptides) if registry else "None provided."
         )
@@ -374,10 +389,16 @@ class ProseExtractorAgent:
             if registry
             else "None provided."
         )
+        visual_block = (
+            f"Already Extracted Table/Figure Entries (do not duplicate):\n{visual_entries_summary}\n\n"
+            if has_visual_summary
+            else ""
+        )
         prompt_text = (
             f"{scope_note}\n\n"
             f"Peptide Registry:\n{reg_summary}\n\n"
             f"Paper-wide Shared Conditions:\n{shared_summary}\n\n"
+            f"{visual_block}"
             f"Paper Text:\n{paper_input}"
         )
         return retry_on_external_error(
@@ -519,6 +540,27 @@ class FigureExtractorAgent:
         )
 
 
+def _build_multimodal_visual_payload(
+    prompt_text: str,
+    visual_items: Sequence[tuple[str, str, dict[str, Any]]] | None,
+) -> str | list[dict[str, Any]]:
+    """Attach labeled table/figure image blocks to a prompt when visuals are available."""
+    if not visual_items:
+        return prompt_text
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": prompt_text}]
+    for loc_id, caption_text, image_block in visual_items:
+        is_fig = "fig-" in loc_id.lower() or loc_id.lower().startswith("fig")
+        kind = "Figure" if is_fig else "Table"
+        blocks.append(
+            {
+                "type": "text",
+                "text": f"\nAttached {kind} Image [{loc_id}]:\n{caption_text}",
+            }
+        )
+        blocks.append(image_block)
+    return blocks
+
+
 class ReviewerAgent:
     """Stage 4A agent: evidence-independent CONSTRUCT-style auditor & recall checker."""
 
@@ -540,6 +582,7 @@ class ReviewerAgent:
         validation_report: DeterministicValidationReport,
         registry: EntityRegistryResult | None = None,
         filename: str = "paper.pdf",
+        visual_items: Sequence[tuple[str, str, dict[str, Any]]] | None = None,
     ) -> ReviewerFeedback:
         reg_summary = (
             format_entity_registry_summary(registry.peptides) if registry else "None provided."
@@ -557,9 +600,13 @@ class ReviewerAgent:
             f"{_format_entries_summary_for_review(entries, flagged_indices=flagged)}\n\n"
             f"Source Paper Text:\n{source_text}"
         )
+        payload = _build_multimodal_visual_payload(
+            review_prompt,
+            visual_items if self.config.attach_visuals_to_reviewer else None,
+        )
         return retry_on_external_error(
             self.controller.extract_peptides,
-            review_prompt,
+            payload,
             stream=self.config.stream,
             filename=filename,
             max_retries=self.config.max_retries,
@@ -590,6 +637,7 @@ class RefinerAgent:
         validation_report: DeterministicValidationReport,
         registry: EntityRegistryResult | None = None,
         filename: str = "paper.pdf",
+        visual_items: Sequence[tuple[str, str, dict[str, Any]]] | None = None,
     ) -> RefinerPatchResult:
         reg_summary = (
             format_entity_registry_summary(registry.peptides) if registry else "None provided."
@@ -612,9 +660,13 @@ class RefinerAgent:
             f"{_format_entries_summary_for_review(entries, flagged_indices=flagged)}\n\n"
             f"Source Paper Text:\n{source_text}"
         )
+        payload = _build_multimodal_visual_payload(
+            refine_prompt,
+            visual_items if self.config.attach_visuals_to_refiner else None,
+        )
         return retry_on_external_error(
             self.controller.extract_peptides,
-            refine_prompt,
+            payload,
             stream=self.config.stream,
             filename=filename,
             max_retries=self.config.max_retries,

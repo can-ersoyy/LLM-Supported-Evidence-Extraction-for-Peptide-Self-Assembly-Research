@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 import re
@@ -40,6 +41,31 @@ _SCHEME_CAPTION_RE = re.compile(
 def _is_scheme_figure(caption_text: str) -> bool:
     """Return True if a figure caption looks like a chemical structure or synthesis scheme."""
     return bool(caption_text and _SCHEME_CAPTION_RE.search(caption_text))
+
+
+def _format_visual_entries_summary(
+    entries: Sequence[PeptideLLMEntry], max_lines: int = 40
+) -> str:
+    """Format a compact summary of entries already extracted from tables/figures."""
+    if not entries:
+        return ""
+    seq_counts = Counter((e.sequence or "").strip().upper() or "?" for e in entries)
+    counts_str = ", ".join(f"{seq}: {cnt}" for seq, cnt in sorted(seq_counts.items()))
+    lines = [f"Sequence Counts ({len(entries)} total): {counts_str}"]
+    for entry in entries[:max_lines]:
+        etype = entry.type.value if hasattr(entry.type, "value") else (entry.type or "None")
+        conc_str = (
+            f"{entry.peptide_concentration} {entry.peptide_concentration_unit or ''}".strip()
+            if entry.peptide_concentration is not None
+            else "None"
+        )
+        lines.append(
+            f"- ({entry.sequence}, type={etype}, sol={entry.solution or entry.solvent}, "
+            f"T={entry.temperature}, pH={entry.ph}, conc={conc_str})"
+        )
+    if len(entries) > max_lines:
+        lines.append(f"... and {len(entries) - max_lines} additional table/figure entries.")
+    return "\n".join(lines)
 
 
 def _extract_table_context(
@@ -170,7 +196,7 @@ class ExtractionOrchestrator:
         )
 
         # ------------------------------------------------------------------
-        # Stage 2: Scoped Extraction (Prose + Per-Table + Per-Figure Workers)
+        # Stage 2: Scoped Extraction (Per-Table + Per-Figure -> Prose)
         # ------------------------------------------------------------------
         active_figures = figure_items if self.config.enable_figure_extraction else []
         logger.info(
@@ -178,15 +204,7 @@ class ExtractionOrchestrator:
             f"(tables={len(table_items)}, figures={len(active_figures)}) for {filename}"
         )
         all_entries: list[PeptideLLMEntry] = []
-
-        prose_agent = ProseExtractorAgent(self.config)
-        prose_result = prose_agent.run(
-            prose_or_raw,
-            registry=registry,
-            tables_extracted_separately=bool(table_items),
-            filename=filename,
-        )
-        all_entries.extend(prose_result.entries)
+        visual_entries: list[PeptideLLMEntry] = []
 
         if table_items:
             table_agent = TableExtractorAgent(self.config)
@@ -201,7 +219,7 @@ class ExtractionOrchestrator:
                     filename=filename,
                 )
                 merged = merge_table_result_with_shared(table_res, shared_defaults, table_id)
-                all_entries.extend(merged)
+                visual_entries.extend(merged)
 
         if active_figures:
             figure_agent = FigureExtractorAgent(self.config)
@@ -218,7 +236,20 @@ class ExtractionOrchestrator:
                 trace.figures_processed += 1
                 if fig_res.rows:
                     merged = merge_table_result_with_shared(fig_res, shared_defaults, fig_id)
-                    all_entries.extend(merged)
+                    visual_entries.extend(merged)
+
+        all_entries.extend(visual_entries)
+        visual_entries_summary = _format_visual_entries_summary(visual_entries)
+
+        prose_agent = ProseExtractorAgent(self.config)
+        prose_result = prose_agent.run(
+            prose_or_raw,
+            registry=registry,
+            tables_extracted_separately=bool(table_items),
+            filename=filename,
+            visual_entries_summary=visual_entries_summary,
+        )
+        all_entries.extend(prose_result.entries)
 
         trace.initial_entry_count = len(all_entries)
 
@@ -255,9 +286,12 @@ class ExtractionOrchestrator:
         # ------------------------------------------------------------------
         # Stage 4: Evidence-Independent Review -> Patch-Based Refine Loop
         # ------------------------------------------------------------------
-        if self.config.enable_reviewer and not is_binary_pdf and source_text.strip():
+        visual_items = (table_items + active_figures) or None
+        if self.config.enable_reviewer and not is_binary_pdf and (source_text.strip() or visual_items):
             reviewer = ReviewerAgent(self.config)
             refiner: RefinerAgent | None = None
+            reviewer_visuals = visual_items if self.config.attach_visuals_to_reviewer else None
+            refiner_visuals = visual_items if self.config.attach_visuals_to_refiner else None
 
             for round_idx in range(self.config.max_refinement_rounds + 1):
                 feedback = reviewer.run(
@@ -266,6 +300,7 @@ class ExtractionOrchestrator:
                     validation_report=val_report,
                     registry=registry,
                     filename=filename,
+                    visual_items=reviewer_visuals,
                 )
                 trace.review_history.append(feedback)
                 logger.info(
@@ -300,6 +335,7 @@ class ExtractionOrchestrator:
                     validation_report=val_report,
                     registry=registry,
                     filename=filename,
+                    visual_items=refiner_visuals,
                 )
                 trace.refinement_rounds_executed += 1
                 all_entries = apply_refiner_patch(all_entries, patch_result)

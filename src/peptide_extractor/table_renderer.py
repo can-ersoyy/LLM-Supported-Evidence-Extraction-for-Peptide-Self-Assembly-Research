@@ -78,21 +78,71 @@ def _open_fitz_doc(pdf_input: bytes | str | Path):
     raise TypeError(f"Unsupported pdf_input type for PDF cropping: {type(pdf_input)}")
 
 
+def _expand_table_rect_from_caption(
+    page: Any,
+    table_y0: float,
+    table_y1: float,
+    page_rect: Any,
+    padding: float,
+) -> float:
+    """Expand downward from a table caption box to capture detected table cells or graphics."""
+    page_height = page_rect.y1 - page_rect.y0
+    max_gap = page_height * 0.4
+    candidate_y1s: list[float] = []
+
+    try:
+        if hasattr(page, "find_tables"):
+            finder = page.find_tables()
+            tables = getattr(finder, "tables", finder) or []
+            for tbl in tables:
+                bbox = getattr(tbl, "bbox", None)
+                if not bbox or len(bbox) < 4:
+                    continue
+                ty0, ty1 = float(bbox[1]), float(bbox[3])
+                if ty1 > table_y0 and ty0 >= table_y0 - 20.0 and (ty0 - table_y1) <= max_gap:
+                    candidate_y1s.append(ty1 + padding)
+    except Exception:
+        pass
+
+    if not candidate_y1s:
+        try:
+            if hasattr(page, "get_images"):
+                for img_info in page.get_images(full=True):
+                    for rect in page.get_image_rects(img_info[0]):
+                        if rect.is_empty or (rect.height < 8.0 and rect.width < 8.0):
+                            continue
+                        if (
+                            rect.y1 > table_y1
+                            and rect.y0 >= table_y0 - 20.0
+                            and (rect.y0 - table_y1) <= max_gap
+                        ):
+                            candidate_y1s.append(rect.y1 + padding)
+        except Exception:
+            pass
+
+    if candidate_y1s:
+        return min(page_rect.y1, max(table_y1 + padding, max(candidate_y1s)))
+
+    return min(page_rect.y1, table_y1 + max(240.0, page_height * 0.45))
+
+
 def crop_tables_from_pdf(
     root_node: RootNode,
     pdf_input: bytes | str | Path,
     dpi: int = 200,
     padding: float = 8.0,
 ) -> int:
-    """Crop original table regions directly from a PDF using GROBID coords.
+    """Crop original table regions directly from a PDF using GROBID coords (with caption fallback).
 
     Populates `table_node.image_bytes` in-place for every TableNode that has
-    valid `coords`. Returns the number of tables cropped.
+    valid `coords` or a locatable caption. Returns the number of tables cropped.
     """
     from peptide_extractor.parsers import TableNode
 
     table_nodes: list[TableNode] = [
-        t for t in _iter_nodes_of_type(root_node, TableNode) if getattr(t, "coords", None)
+        t
+        for t in _iter_nodes_of_type(root_node, TableNode)
+        if getattr(t, "coords", None) or getattr(t, "caption", None)
     ]
     if not table_nodes:
         return 0
@@ -110,32 +160,35 @@ def crop_tables_from_pdf(
     try:
         page_table_tops: dict[int, list[float]] = {}
         parsed_tables: list[
-            tuple[TableNode, dict[int, list[tuple[float, float, float, float]]]]
+            tuple[TableNode, dict[int, list[tuple[float, float, float, float]]], bool]
         ] = []
         for table_node in table_nodes:
             boxes = parse_grobid_coords(table_node.coords or "")
-            if not boxes:
-                continue
             by_page: dict[int, list[tuple[float, float, float, float]]] = {}
             for page_num, x, y, w, h in boxes:
                 if 1 <= page_num <= len(doc):
                     by_page.setdefault(page_num, []).append((x, y, x + w, y + h))
+            used_caption_fallback = False
+            if not by_page and getattr(table_node, "caption", None):
+                by_page = _locate_caption_boxes_in_pdf(doc, table_node.caption or "")
+                used_caption_fallback = bool(by_page)
             if not by_page:
                 continue
-            parsed_tables.append((table_node, by_page))
+            parsed_tables.append((table_node, by_page, used_caption_fallback))
             for page_num, rects in by_page.items():
                 page_table_tops.setdefault(page_num, []).append(min(r[1] for r in rects))
 
         for tops in page_table_tops.values():
             tops.sort()
 
-        for table_node, by_page in parsed_tables:
+        for table_node, by_page, used_caption_fallback in parsed_tables:
             page_images: list[Image.Image] = []
             for page_num in sorted(by_page):
                 page = doc[page_num - 1]
                 page_rect = page.rect
                 rects = by_page[page_num]
                 table_y0 = min(r[1] for r in rects)
+                table_y1 = max(r[3] for r in rects)
                 x0 = page_rect.x0
                 x1 = page_rect.x1
                 y0 = max(page_rect.y0, table_y0 - padding)
@@ -143,10 +196,17 @@ def crop_tables_from_pdf(
                 next_tops = [
                     t for t in page_table_tops.get(page_num, []) if t > table_y0 + 40.0
                 ]
-                if next_tops:
-                    y1 = min(page_rect.y1, next_tops[0] - 4.0)
+                upper_bound = min(page_rect.y1, next_tops[0] - 4.0) if next_tops else page_rect.y1
+
+                if not used_caption_fallback and (table_y1 - table_y0) >= 60.0:
+                    y1 = min(upper_bound, table_y1 + max(padding, 35.0))
                 else:
-                    y1 = page_rect.y1
+                    y1 = min(
+                        upper_bound,
+                        _expand_table_rect_from_caption(
+                            page, table_y0, table_y1, page_rect, padding
+                        ),
+                    )
 
                 if x1 <= x0 or y1 <= y0:
                     continue

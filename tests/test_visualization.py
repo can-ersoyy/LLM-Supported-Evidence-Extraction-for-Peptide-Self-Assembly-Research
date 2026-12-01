@@ -7,9 +7,12 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from peptide_extractor.cli import cli
 from peptide_extractor.db import (
+    AuditType,
     DatasetSubset,
+    DisagreementVerdict,
     ExtractionEvaluation,
     ExtractionMode,
+    GoldenDisagreementAudit,
     PaperMetadata,
     PaperRelevance,
     PaperStatus,
@@ -20,7 +23,10 @@ from peptide_extractor.pipeline import run_visualization
 from peptide_extractor.visualization import (
     VisualizationCompatibilityError,
     VisualizationOperation,
+    _build_peptideminer_reports_from_df,
+    _df_to_peptide_entries,
     get_supported_operations,
+    records_to_dataframe,
     validate_operations_for_model,
     visualize,
 )
@@ -379,6 +385,295 @@ def test_visualize_peptideminer_benchmark_plots(viz_session, tmp_path):
     for op, res in results.items():
         assert isinstance(res.figure, Figure)
         assert res.output_path is not None and res.output_path.exists()
+
+
+def test_df_to_peptide_entries_preserves_id(viz_session):
+    entries = get_records(PeptideEntry, session=viz_session, run_identifier=[0, 100])
+    df = records_to_dataframe(entries)
+    reconstructed = _df_to_peptide_entries(df)
+    ids_orig = sorted(e.id for e in entries)
+    ids_rec = sorted(e.id for e in reconstructed)
+    assert ids_orig == ids_rec
+    assert all(eid is not None for eid in ids_rec)
+
+
+def test_visualize_audit_adjusted_plots_with_db_and_audits_by_run(viz_session, tmp_path):
+    # Add an older audit run (900) and a newer audit run (901) for run 100,
+    # fixing manual id=4 type ('tube' -> 'nanotube' matching llm id=1)
+    # and confirming llm id=2 (KLVFF) is valid uncurated.
+    older_audit = GoldenDisagreementAudit(
+        pmid="1001",
+        paper_id=1,
+        manual_entry_id=4,
+        llm_entry_id=1,
+        sequence="FF",
+        audit_type=AuditType.FIELD_MISMATCH,
+        field_name="type",
+        manual_value="tube",
+        llm_value="nanotube",
+        verdict=DisagreementVerdict.GOLDEN_CORRECT_LLM_WRONG,
+        confidence=0.95,
+        llm_run_identifier=100,
+        audit_run_identifier=900,
+    )
+    latest_fix = GoldenDisagreementAudit(
+        pmid="1001",
+        paper_id=1,
+        manual_entry_id=4,
+        llm_entry_id=1,
+        sequence="FF",
+        audit_type=AuditType.FIELD_MISMATCH,
+        field_name="type",
+        manual_value="tube",
+        llm_value="nanotube",
+        verdict=DisagreementVerdict.LLM_CORRECT_GOLDEN_WRONG,
+        confidence=0.95,
+        llm_run_identifier=100,
+        audit_run_identifier=901,
+    )
+    latest_uncurated = GoldenDisagreementAudit(
+        pmid="1001",
+        paper_id=1,
+        manual_entry_id=None,
+        llm_entry_id=2,
+        sequence="KLVFF",
+        audit_type=AuditType.LLM_ONLY_ENTRY,
+        field_name="entry",
+        manual_value=None,
+        llm_value="seq=KLVFF",
+        verdict=DisagreementVerdict.VALID_UNCURATED_IN_GOLDEN,
+        confidence=0.92,
+        llm_run_identifier=100,
+        audit_run_identifier=901,
+    )
+    # Audit on a PMID not in manual should be ignored by PMID filtering
+    other_pmid_audit = GoldenDisagreementAudit(
+        pmid="9999",
+        paper_id=1,
+        manual_entry_id=4,
+        llm_entry_id=1,
+        sequence="FF",
+        audit_type=AuditType.FIELD_MISMATCH,
+        field_name="type",
+        manual_value="tube",
+        llm_value="nanotube",
+        verdict=DisagreementVerdict.GOLDEN_CORRECT_LLM_WRONG,
+        confidence=0.99,
+        llm_run_identifier=100,
+        audit_run_identifier=901,
+    )
+    viz_session.add_all([older_audit, latest_fix, latest_uncurated, other_pmid_audit])
+    viz_session.commit()
+
+    # Verify _build_peptideminer_reports_from_df loads latest audit_run_identifier=901 from DB
+    # and appends " (Adj)" when run_labels is not given, while falling back cleanly for run 200.
+    entries = get_records(PeptideEntry, session=viz_session, run_identifier=[0, 100, 200])
+    df = records_to_dataframe(entries)
+    raw_reports = _build_peptideminer_reports_from_df(
+        df, include_paper_baselines=False, apply_audit_adjustments=False
+    )
+    adj_reports = _build_peptideminer_reports_from_df(
+        df,
+        include_paper_baselines=False,
+        apply_audit_adjustments=True,
+        session=viz_session,
+    )
+    assert "gemini-3.5-flash-lite (run 100) (Adj)" in adj_reports
+    assert "gemma-4-31b-it (run 200)" in adj_reports  # no audits -> graceful fallback
+    assert (
+        adj_reports["gemini-3.5-flash-lite (run 100) (Adj)"].categorical_stats["phase"].normalized_accuracy
+        > raw_reports["gemini-3.5-flash-lite (run 100)"].categorical_stats["phase"].normalized_accuracy
+    )
+
+    # Custom run_labels should be preserved verbatim without adding " (Adj)"
+    adj_custom = _build_peptideminer_reports_from_df(
+        df,
+        include_paper_baselines=False,
+        run_labels={100: "Ours Standard"},
+        apply_audit_adjustments=True,
+        audits_by_run={100: [latest_fix, latest_uncurated]},
+    )
+    assert "Ours Standard" in adj_custom
+
+    ops = [
+        VisualizationOperation.PEPTIDEMINER_CATEGORICAL_ACCURACY,
+        VisualizationOperation.PEPTIDEMINER_NUMERICAL_MAE,
+        VisualizationOperation.GOLDEN_BENCHMARK_SUMMARY,
+    ]
+    results = visualize(
+        operations=ops,
+        model=PeptideEntry,
+        session=viz_session,
+        output_dir=tmp_path / "adj_db",
+        save=True,
+        plot_kwargs={
+            "include_paper_baselines": False,
+            "run_labels": {100: "Ours Standard"},
+            "apply_audit_adjustments": True,
+        },
+        run_identifier=[0, 100],
+    )
+    assert set(results.keys()) == set(ops)
+    for op, res in results.items():
+        assert isinstance(res.figure, Figure)
+        assert res.output_path is not None and res.output_path.exists()
+        title_text = res.figure.axes[0].get_title()
+        assert "(Audit-Adjusted)" in title_text
+
+    summary_ax = results[VisualizationOperation.GOLDEN_BENCHMARK_SUMMARY].figure.axes[0]
+    tick_labels = [t.get_text() for t in summary_ax.get_xticklabels()]
+    assert tick_labels == [
+        "Sequence Recall",
+        "Sequence Precision",
+        "Sequence F1",
+        "Assembling Recall",
+        "None Recall",
+        "Condition Precision",
+    ]
+    assert summary_ax.get_ylim() == (0.0, 110.0)
+
+
+def test_per_paper_benchmark_breakdown_and_csv(viz_session, tmp_path):
+    """Per-paper breakdown supports raw + audit-adjusted plots and reproducible CSV export."""
+    from peptide_extractor.db import (
+        AuditType,
+        DisagreementVerdict,
+        ExtractionMode,
+        GoldenDisagreementAudit,
+    )
+    from peptide_extractor.golden_benchmark import diagnose_run_per_pmid
+
+    # Seed two papers: one easy (1 row), one harder (2 rows)
+    m1 = PeptideEntry(
+        pmid="9000001",
+        sequence="KLVFF",
+        length=5,
+        type="fiber",
+        n_terminal="Free",
+        c_terminal="Free",
+        solution="H2O",
+        extraction_mode=ExtractionMode.MANUAL,
+        run_identifier=0,
+    )
+    m2 = PeptideEntry(
+        pmid="9000002",
+        sequence="FF",
+        length=2,
+        type="hydrogel",
+        n_terminal="Fmoc",
+        c_terminal="Free",
+        solution="PBS",
+        extraction_mode=ExtractionMode.MANUAL,
+        run_identifier=0,
+    )
+    m3 = PeptideEntry(
+        pmid="9000002",
+        sequence="VV",
+        length=2,
+        type="none",
+        n_terminal="Free",
+        c_terminal="Free",
+        solution="PBS",
+        extraction_mode=ExtractionMode.MANUAL,
+        run_identifier=0,
+    )
+    l1 = PeptideEntry(
+        pmid="9000001",
+        sequence="KLVFF",
+        length=5,
+        type="fiber",
+        n_terminal="Free",
+        c_terminal="Free",
+        solution="H2O",
+        extraction_mode=ExtractionMode.LLM,
+        run_identifier=500,
+    )
+    l2 = PeptideEntry(
+        pmid="9000002",
+        sequence="FF",
+        length=2,
+        type="fiber",  # disagrees with manual hydrogel
+        n_terminal="Fmoc",
+        c_terminal="Free",
+        solution="PBS",
+        extraction_mode=ExtractionMode.LLM,
+        run_identifier=500,
+    )
+    viz_session.add_all([m1, m2, m3, l1, l2])
+    viz_session.commit()
+
+    audit = GoldenDisagreementAudit(
+        pmid="9000002",
+        manual_entry_id=m2.id,
+        llm_entry_id=l2.id,
+        sequence="FF",
+        audit_type=AuditType.FIELD_MISMATCH,
+        field_name="type",
+        manual_value="hydrogel",
+        llm_value="fiber",
+        verdict=DisagreementVerdict.LLM_CORRECT_GOLDEN_WRONG,
+        confidence=0.95,
+        llm_run_identifier=500,
+        audit_run_identifier=1,
+    )
+    viz_session.add(audit)
+    viz_session.commit()
+
+    csv_path = tmp_path / "per_paper.csv"
+    diags, table = diagnose_run_per_pmid(
+        llm_run_identifier=500,
+        pmids=["9000001", "9000002"],
+        apply_audit_adjustments=True,
+        export_csv_path=csv_path,
+        session=viz_session,
+    )
+    assert len(diags) == 2
+    assert csv_path.exists()
+    assert "MICRO" in table and "MACRO" in table and "MEDIAN" in table
+
+    results = visualize(
+        operations=[VisualizationOperation.PER_PAPER_BENCHMARK_BREAKDOWN],
+        model=PeptideEntry,
+        session=viz_session,
+        output_dir=tmp_path / "per_paper_viz",
+        save=True,
+        plot_kwargs={
+            "run_labels": {500: "Test Run"},
+            "apply_audit_adjustments": True,
+            "metric": "condition_f1",
+        },
+        run_identifier=[0, 500],
+        pmid=["9000001", "9000002"],
+    )
+    res = results[VisualizationOperation.PER_PAPER_BENCHMARK_BREAKDOWN]
+    assert isinstance(res.figure, Figure)
+    assert res.output_path is not None and res.output_path.exists()
+
+    # Also test combined raw + audit-adjusted overlays and all 3 per-paper grid operations
+    combined = visualize(
+        operations=[
+            VisualizationOperation.PEPTIDEMINER_CATEGORICAL_ACCURACY,
+            VisualizationOperation.GOLDEN_BENCHMARK_SUMMARY,
+            VisualizationOperation.PER_PAPER_CATEGORICAL_GRID,
+            VisualizationOperation.PER_PAPER_RECALL_GRID,
+            VisualizationOperation.PER_PAPER_NUMERICAL_MAE_GRID,
+        ],
+        model=PeptideEntry,
+        session=viz_session,
+        output_dir=tmp_path / "combined_viz",
+        save=True,
+        plot_kwargs={
+            "include_paper_baselines": False,
+            "run_labels": {500: "Test Run"},
+            "overlay_audit_adjustments": True,
+            "apply_audit_adjustments": True,
+        },
+        run_identifier=[0, 500],
+        pmid=["9000001", "9000002"],
+    )
+    for op_res in combined.values():
+        assert isinstance(op_res.figure, Figure)
+        assert op_res.output_path is not None and op_res.output_path.exists()
 
 
 from contextlib import contextmanager

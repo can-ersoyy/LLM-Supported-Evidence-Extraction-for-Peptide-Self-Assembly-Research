@@ -6,6 +6,7 @@ Supports JATS XML, TEI XML (from GROBID or converters), and PDF documents.
 from __future__ import annotations
 
 import base64
+import functools
 import logging
 import os
 import time
@@ -227,7 +228,60 @@ def parse_table_node(id: str, parent_id: str | None, table_tag: Tag) -> TableNod
     )
 
 
-def parse_xml(xml_string: str) -> RootNode:
+def _extract_front_section(xml_string: str) -> SectionNode | None:
+    """Extract title and abstract from JATS <front> or TEI <teiHeader> into a SectionNode."""
+    soup = BeautifulSoup(xml_string, "xml")
+    paragraphs: list[str] = []
+
+    front = soup.find("front")
+    tei_header = soup.find("teiHeader")
+    if front is not None:
+        title_tag = front.find("article-title")
+        if title_tag:
+            t_txt = title_tag.get_text(separator=" ", strip=True)
+            if t_txt:
+                paragraphs.append(f"Title: {t_txt}")
+        abstract_tag = front.find("abstract")
+        if abstract_tag:
+            abs_ps = abstract_tag.find_all("p")
+            if abs_ps:
+                for p in abs_ps:
+                    txt = p.get_text(separator=" ", strip=True)
+                    if txt:
+                        paragraphs.append(txt)
+            else:
+                txt = abstract_tag.get_text(separator=" ", strip=True)
+                if txt:
+                    paragraphs.append(txt)
+    elif tei_header is not None:
+        title_stmt = tei_header.find("titleStmt")
+        title_tag = title_stmt.find("title") if title_stmt else tei_header.find("title")
+        if title_tag:
+            t_txt = title_tag.get_text(separator=" ", strip=True)
+            if t_txt:
+                paragraphs.append(f"Title: {t_txt}")
+        abstract_tag = tei_header.find("abstract")
+        if abstract_tag:
+            abs_ps = abstract_tag.find_all("p")
+            if abs_ps:
+                for p in abs_ps:
+                    txt = p.get_text(separator=" ", strip=True)
+                    if txt:
+                        paragraphs.append(txt)
+            else:
+                txt = abstract_tag.get_text(separator=" ", strip=True)
+                if txt:
+                    paragraphs.append(txt)
+
+    if not paragraphs:
+        return None
+    front_sec = SectionNode("front", "Title & Abstract", "")
+    for idx, text in enumerate(paragraphs):
+        front_sec.children.append(ParagraphNode(f"front/p-{idx}", text, "front"))
+    return front_sec
+
+
+def parse_xml(xml_string: str, include_front: bool = False) -> RootNode:
     """Parses an XML string (JATS XML or TEI XML) into a unified tree of Node objects."""
     root_tag = get_body_tag_from_xml_root(xml_string)
 
@@ -307,18 +361,32 @@ def parse_xml(xml_string: str) -> RootNode:
                 idx = tag_dict["fig"]
                 tag_dict["fig"] += 1
                 _parse(child, node, node.id, idx)
+            elif child.name == "list":
+                for item in child.find_all(["list-item", "item"], recursive=False):
+                    item_text = item.get_text(separator=" ", strip=True)
+                    if item_text:
+                        idx = tag_dict["p"]
+                        tag_dict["p"] += 1
+                        p_id = construct_node_id(node.id, f"p-{idx}")
+                        node.children.append(ParagraphNode(p_id, item_text, node.id))
             else:
-                # Other non-text container tags (e.g. lists, notes)
+                # Other non-text container tags (e.g. notes)
                 pass
 
         return node
 
-    return _parse(root_tag)
+    root_node = _parse(root_tag)
+    if include_front and root_node is not None:
+        front_sec = _extract_front_section(xml_string)
+        if front_sec is not None:
+            root_node.children.insert(0, front_sec)
+    return root_node
 
 
-def add_sentences(root: RootNode) -> RootNode:
-    """Fills the node tree with sentences. Uses spacy model en_core_sci_sm for sentence segmentation."""
-    nlp = spacy.load(
+@functools.lru_cache(maxsize=1)
+def _get_spacy_nlp():
+    """Load and cache the spaCy scientific sentence segmenter once per process."""
+    return spacy.load(
         "en_core_sci_sm",
         config={
             "vars": {"include_static_vectors": False},
@@ -327,6 +395,11 @@ def add_sentences(root: RootNode) -> RootNode:
             },
         },
     )
+
+
+def add_sentences(root: RootNode) -> RootNode:
+    """Fills the node tree with sentences. Uses spacy model en_core_sci_sm for sentence segmentation."""
+    nlp = _get_spacy_nlp()
 
     def _add_sentences(root, nlp):
         for node in root.children:
@@ -401,6 +474,7 @@ def to_llm_blocks(
     layout: str = "interleaved",
     tables_as_images: bool = True,
     images_as_images: bool = True,
+    include_table_text_when_image: bool = False,
 ) -> list[dict[str, Any]]:
     """Convert a parsed node tree into multimodal LangChain content blocks.
 
@@ -410,6 +484,8 @@ def to_llm_blocks(
             or 'appendix' (keep location anchor in text and attach visual PNGs at the end).
         tables_as_images: When True, attach cropped PDF table PNGs when available.
         images_as_images: When True, attach cropped PDF figure PNGs when available.
+        include_table_text_when_image: When True, also include parsed table headers/rows
+            in the text alongside attached table images.
     """
     if layout not in ("interleaved", "appendix"):
         raise ValueError(f"Unsupported layout '{layout}'. Expected 'interleaved' or 'appendix'.")
@@ -443,6 +519,13 @@ def to_llm_blocks(
                 text_buf.append(f"{indent}\tFootnotes: {node.footnotes}\n")
 
             if tables_as_images and node.image_bytes is not None:
+                if include_table_text_when_image and (node.columns or node.rows):
+                    header_str = " | ".join(node.columns)
+                    text_buf.append(f"{indent}\tColumns: {header_str}\n")
+                    for idx, row in enumerate(node.rows):
+                        row_id = f"[{node.id}/row-{idx}]"
+                        row_str = " | ".join(str(cell) for cell in row)
+                        text_buf.append(f"{indent}\t{row_id} {row_str}\n")
                 if layout == "interleaved":
                     text_buf.append(f"{indent}\t>>> [TABLE IMAGE ATTACHED: {node.id}] <<<\n")
                     _flush_text()
@@ -726,6 +809,7 @@ def parse_document(
     backend: str = "auto",
     crop_pdf_tables: bool = False,
     crop_pdf_images: bool = False,
+    include_front: bool = False,
 ) -> RootNode:
     """Unified single interface to parse documents (JATS XML, TEI XML, or PDF) into a Node tree."""
     resolved_format = format.lower()
@@ -752,7 +836,7 @@ def parse_document(
             backend=backend,
             **grobid_kwargs,
         )
-        root_node = parse_xml(tei_xml)
+        root_node = parse_xml(tei_xml, include_front=include_front)
         if crop_pdf_tables:
             from peptide_extractor.table_renderer import crop_tables_from_pdf
 
@@ -764,7 +848,7 @@ def parse_document(
     else:
         if raw_text is None:
             raw_text = _read_text_content(content)
-        root_node = parse_xml(raw_text)
+        root_node = parse_xml(raw_text, include_front=include_front)
 
     if add_sentence_nodes:
         root_node = add_sentences(root_node)
@@ -813,6 +897,8 @@ def to_extraction_ready_blocks(
     images_as_images: bool = True,
     grobid_url: str | None = None,
     backend: str = "grobid",
+    include_table_text_when_image: bool = False,
+    include_front: bool = False,
 ) -> list[dict[str, Any]]:
     """Convert JATS XML, TEI XML, or PDF into multimodal LLM extraction-ready content blocks."""
     root_node = parse_document(
@@ -823,12 +909,14 @@ def to_extraction_ready_blocks(
         backend=backend,
         crop_pdf_tables=tables_as_images,
         crop_pdf_images=images_as_images,
+        include_front=include_front,
     )
     return to_llm_blocks(
         root_node,
         layout=layout,
         tables_as_images=tables_as_images,
         images_as_images=images_as_images,
+        include_table_text_when_image=include_table_text_when_image,
     )
 
 
@@ -837,6 +925,8 @@ def extraction_ready_blocks_from_xml(
     layout: str = "interleaved",
     tables_as_images: bool = True,
     images_as_images: bool = True,
+    include_table_text_when_image: bool = False,
+    include_front: bool = False,
 ) -> list[dict[str, Any]]:
     """Returns multimodal extraction-ready blocks from an XML string (JATS or TEI)."""
     return to_extraction_ready_blocks(
@@ -845,6 +935,8 @@ def extraction_ready_blocks_from_xml(
         layout=layout,
         tables_as_images=tables_as_images,
         images_as_images=images_as_images,
+        include_table_text_when_image=include_table_text_when_image,
+        include_front=include_front,
     )
 
 
@@ -855,6 +947,8 @@ def extraction_ready_blocks_from_pdf(
     images_as_images: bool = True,
     grobid_url: str | None = None,
     backend: str = "grobid",
+    include_table_text_when_image: bool = False,
+    include_front: bool = False,
 ) -> list[dict[str, Any]]:
     """Returns multimodal extraction-ready blocks from a PDF document (converted via TEI XML)."""
     return to_extraction_ready_blocks(
@@ -865,4 +959,6 @@ def extraction_ready_blocks_from_pdf(
         images_as_images=images_as_images,
         grobid_url=grobid_url,
         backend=backend,
+        include_table_text_when_image=include_table_text_when_image,
+        include_front=include_front,
     )
