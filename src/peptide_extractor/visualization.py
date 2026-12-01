@@ -981,19 +981,198 @@ def plot_peptideminer_numerical_mae(
     normalized: bool = True,
     run_labels: Optional[Dict[Any, str]] = None,
     apply_audit_adjustments: bool = False,
+    overlay_audit_adjustments: bool = False,
     min_confidence: float = 0.8,
     prefer_human_verdict: bool = True,
     uncurated_llm_handling: str = "exclude_from_fp",
     audits_by_run: Optional[Dict[Any, Sequence[Any]]] = None,
     reports: Optional[Dict[str, Any]] = None,
-    figsize: Tuple[float, float] = (11, 5),
+    figsize: Tuple[float, float] = (12.0, 5.6),
     title: Optional[str] = None,
     session: Optional[Session] = None,
 ) -> Figure:
-    """Plot violin distribution of numerical extraction MAE (PeptideMiner Fig. 4d).
+    """Plot numerical extraction MAE (PeptideMiner Fig. 4d).
+
+    When ``overlay_audit_adjustments=True``, plots a grouped bar chart comparing Raw vs.
+    Audit-Adjusted Mean MAE on the same bars (solid lower bar = Audit-Adjusted MAE, hatched
+    upper cap = error removed by audit adjustment up to Raw MAE; lower is better).
 
     Operation: ``VisualizationOperation.PEPTIDEMINER_NUMERICAL_MAE`` (model: ``PeptideEntry``).
     """
+    if overlay_audit_adjustments and reports is None:
+        raw_reports = _build_peptideminer_reports_from_df(
+            df,
+            include_paper_baselines=include_paper_baselines,
+            paper_baselines=paper_baselines,
+            run_labels=run_labels,
+            apply_audit_adjustments=False,
+            session=session,
+        )
+        adj_reports = _build_peptideminer_reports_from_df(
+            df,
+            include_paper_baselines=include_paper_baselines,
+            paper_baselines=paper_baselines,
+            run_labels=run_labels,
+            apply_audit_adjustments=True,
+            min_confidence=min_confidence,
+            prefer_human_verdict=prefer_human_verdict,
+            uncurated_llm_handling=uncurated_llm_handling,
+            audits_by_run=audits_by_run,
+            session=session,
+        )
+
+        model_names = list(raw_reports.keys())
+        first_rep = next(iter(raw_reports.values()))
+        categories = list(first_rep.numerical_stats.keys())
+        n_cats = len(categories)
+        n_models = len(model_names)
+
+        palette = sns.color_palette("tab10", n_colors=max(n_models, 5))
+        fig, ax = plt.subplots(figsize=figsize)
+        x = np.arange(n_cats)
+        group_width = 0.82
+        bar_w = group_width / max(n_models, 1)
+
+        max_y = 0.0
+        legend_handles: List[Patch] = []
+        for m_idx, model_label in enumerate(model_names):
+            raw_rep = raw_reports[model_label]
+            adj_rep = adj_reports.get(model_label, raw_rep)
+            color = palette[m_idx]
+
+            def _mean_mae(rep_obj: Any) -> float:
+                vals = [
+                    (st.normalized_mae if normalized else st.raw_mae)
+                    for st in rep_obj.numerical_stats.values()
+                ]
+                valid = [float(v) for v in vals if v is not None]
+                return sum(valid) / len(valid) if valid else 0.0
+
+            raw_avg = _mean_mae(raw_rep)
+            adj_avg = _mean_mae(adj_rep)
+            has_diff = abs(adj_avg - raw_avg) >= 0.0005
+            leg_label = (
+                f"{model_label} (raw {raw_avg:.3f} → adj {adj_avg:.3f})"
+                if has_diff
+                else f"{model_label} (avg {raw_avg:.3f})"
+            )
+            legend_handles.append(Patch(facecolor=color, edgecolor="none", label=leg_label))
+
+            offsets = x - group_width / 2 + (m_idx + 0.5) * bar_w
+            for c_idx, cat in enumerate(categories):
+                r_st = raw_rep.numerical_stats[cat]
+                a_st = adj_rep.numerical_stats[cat]
+                r_raw = r_st.normalized_mae if normalized else r_st.raw_mae
+                a_raw = a_st.normalized_mae if normalized else a_st.raw_mae
+                r_val = float(r_raw) if r_raw is not None else 0.0
+                a_val = float(a_raw) if a_raw is not None else 0.0
+                pos = offsets[c_idx]
+                max_y = max(max_y, r_val, a_val)
+
+                if r_val > a_val + 0.001:
+                    # Audit-adjusted reduced MAE: solid = adj (lower), hatched cap = raw - adj
+                    ax.bar(pos, a_val, width=bar_w * 0.94, color=color, edgecolor="white", linewidth=0.5, zorder=3)
+                    ax.bar(
+                        pos,
+                        r_val - a_val,
+                        bottom=a_val,
+                        width=bar_w * 0.94,
+                        color=color,
+                        alpha=0.35,
+                        edgecolor=color,
+                        linewidth=0.8,
+                        hatch="///",
+                        zorder=3,
+                    )
+                    ax.text(
+                        pos,
+                        r_val + 0.006,
+                        f"{r_val:.3f}",
+                        ha="center",
+                        va="bottom",
+                        fontsize=7.2,
+                        color="#555555",
+                    )
+                    if a_val >= 0.035:
+                        ax.text(
+                            pos,
+                            a_val - 0.005,
+                            f"{a_val:.3f}",
+                            ha="center",
+                            va="top",
+                            fontsize=7.0,
+                            color="white",
+                            fontweight="bold",
+                        )
+                    else:
+                        ax.text(
+                            pos,
+                            a_val + 0.003,
+                            f"{a_val:.3f}",
+                            ha="center",
+                            va="bottom",
+                            fontsize=6.8,
+                            color="#111111",
+                            fontweight="bold",
+                        )
+                elif a_val > r_val + 0.001:
+                    # Rare increase after audit: solid = raw, hatched = increase
+                    ax.bar(pos, r_val, width=bar_w * 0.94, color=color, edgecolor="white", linewidth=0.5, zorder=3)
+                    ax.bar(
+                        pos,
+                        a_val - r_val,
+                        bottom=r_val,
+                        width=bar_w * 0.94,
+                        color=color,
+                        alpha=0.35,
+                        edgecolor="#111111",
+                        linewidth=0.8,
+                        hatch="xxx",
+                        zorder=3,
+                    )
+                    ax.text(pos, a_val + 0.006, f"{a_val:.3f}", ha="center", va="bottom", fontsize=7.2, fontweight="bold", color="#111111")
+                else:
+                    ax.bar(pos, r_val, width=bar_w * 0.94, color=color, edgecolor="white", linewidth=0.5, zorder=3)
+                    ax.text(pos, r_val + 0.006, f"{r_val:.3f}", ha="center", va="bottom", fontsize=7.2, color="#222222")
+
+        legend_handles.append(
+            Patch(
+                facecolor="#888888",
+                alpha=0.35,
+                edgecolor="#444444",
+                hatch="///",
+                label="Hatched cap = MAE reduction after audit (solid = adj, top = raw)",
+            )
+        )
+
+        ax.set_xticks(x)
+        ax.set_xticklabels(categories, rotation=15, ha="right")
+        ax.set_ylim(0, max(0.25, max_y * 1.24))
+        ax.set_xlabel("Category")
+        ax.set_ylabel("Mean Normalized MAE [0–1] (Lower = Better)" if normalized else "Mean Raw MAE (Lower = Better)")
+        ax.grid(axis="y", linestyle="--", alpha=0.3, zorder=0)
+
+        legend_cols = 2
+        legend_rows = (len(legend_handles) + legend_cols - 1) // legend_cols
+        title_pad = 16 + legend_rows * 15
+        default_title = (
+            "Numerical Feature Extraction Normalized MAE: Raw vs. Audit-Adjusted (Lower = Better)"
+            if normalized
+            else "Numerical Feature Extraction Raw MAE: Raw vs. Audit-Adjusted (Lower = Better)"
+        )
+        ax.set_title(title or default_title, pad=title_pad)
+        ax.legend(
+            handles=legend_handles,
+            loc="lower center",
+            bbox_to_anchor=(0.5, 1.01),
+            ncol=legend_cols,
+            frameon=True,
+            fontsize=8,
+        )
+        sns.despine(ax=ax)
+        fig.tight_layout()
+        return fig
+
     resolved_reports = (
         reports
         if reports is not None

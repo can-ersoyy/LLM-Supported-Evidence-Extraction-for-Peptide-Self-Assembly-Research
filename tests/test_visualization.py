@@ -653,6 +653,7 @@ def test_per_paper_benchmark_breakdown_and_csv(viz_session, tmp_path):
     combined = visualize(
         operations=[
             VisualizationOperation.PEPTIDEMINER_CATEGORICAL_ACCURACY,
+            VisualizationOperation.PEPTIDEMINER_NUMERICAL_MAE,
             VisualizationOperation.GOLDEN_BENCHMARK_SUMMARY,
             VisualizationOperation.PER_PAPER_CATEGORICAL_GRID,
             VisualizationOperation.PER_PAPER_RECALL_GRID,
