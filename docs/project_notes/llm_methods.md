@@ -151,6 +151,9 @@ Each extracted `PeptideLLMEntry` contains:
 
 ## 4. Stage 3: Evaluation & Benchmarking
 
+> [!TIP]
+> For the complete mathematical reference—including default biochemical assumptions, synthetic range/bracketing expansion, Micro vs. Macro vs. Median per-paper formulas, audit-adjusted scoring, and diagram reading guides—see [benchmarks.md](benchmarks.md).
+
 ### 4.1 Reference-Free Grounding & Completeness (`evaluation.py`)
 
 `evaluate_extraction(extraction, fulltext, model=None)` computes two metrics per `PeptideEntry` without requiring ground truth:
@@ -177,5 +180,6 @@ Each extracted `PeptideLLMEntry` contains:
    - Mirrors Yang et al. (`arXiv:2411.05421v1`, Methods p. 10, Fig. 4c & 4d): prediction-driven best-match pairing (`sequence` + `phase`, falling back to closest remaining entities), null-aligned categorical accuracy across 7 overlapping fields, and raw + `[0, 1]` min-max normalized MAE across `ph`, `temperature`, `concentration`, and numeric `solvent_ratio`.
    - Loads saved `Pretrained (GPT-3.5)` (60 entries) and `Fine-tuned (GPT-3.5)` (175 entries) baseline predictions from `data/literature/peptideminer/paper_baselines.json` (`load_peptideminer_paper_baselines()`) for direct 3-way console tables and Fig. 4c/4d-style diagrams (`peptideminer_categorical_accuracy`, `peptideminer_numerical_mae` in `visualization.py`).
 
-3. **Evidence-Grounded Disagreement Auditor (`golden_auditor.py`)**:
-   - Resolves LLM `evidence_span` location tags back to verbatim sentences or cropped table images and invokes an independent adjudicator LLM/VLM to classify discrepancies (`llm_correct_golden_wrong`, `golden_correct_llm_wrong`, `equivalent_normalization`, `valid_uncurated_in_golden`, `hallucinated_or_out_of_scope`, `ambiguous_needs_human`). See [golden_auditor.md](golden_auditor.md).
+3. **Evidence-Grounded Disagreement Auditor & Audit-Adjusted Benchmarking (`golden_auditor.py` & `golden_benchmark.py`)**:
+   - Resolves LLM `evidence_span` location tags (and unmatched manual rows via `MANUAL_ONLY_ENTRY`) back to verbatim sentences or cropped table images and invokes an independent adjudicator LLM/VLM to classify discrepancies (`llm_correct_golden_wrong`, `golden_correct_llm_wrong`, `equivalent_normalization`, `valid_uncurated_in_golden`, `hallucinated_or_out_of_scope`, `golden_wrong_or_unsupported`, `golden_correct_llm_missed`, `ambiguous_needs_human`).
+   - `benchmark_run_with_audit()` / `run_audit_adjusted_benchmark()` apply high-confidence or human-verified verdicts to in-memory clones to report Raw vs. Audit-Adjusted metrics and hatched overlay diagrams. See [golden_auditor.md](golden_auditor.md) and [benchmarks.md](benchmarks.md#6-benchmark-type-4-audit-adjusted-benchmarking).

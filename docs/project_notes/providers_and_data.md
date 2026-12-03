@@ -40,16 +40,26 @@ Full-text JATS XML strings and PDF bytes are **not** stored inside SQLite. Inste
 
 ### Supported Operations (`VisualizationOperation`)
 
-| Target Model             | Operation                           | Description                                                                                   |
-| :----------------------- | :---------------------------------- | :-------------------------------------------------------------------------------------------- |
-| `PeptideEntry`         | `peptide_column_completion`       | Non-null completion percentage across all extracted columns.                                  |
-| `PeptideEntry`         | `peptide_length_distribution`     | Histogram/bar chart of peptide sequence lengths.                                              |
-| `PeptideEntry`         | `extractions_per_paper`           | Distribution of extracted entry counts per paper.                                             |
-| `PeptideEntry`         | `peptide_morphology_distribution` | Counts of `type` morphology classes (`hydrogel`, `fiber`, `amyloid`, `none`, etc.). |
-| `PeptideEntry`         | `peptide_run_comparison`          | Side-by-side comparison across multiple `run_identifier` values.                            |
-| `ExtractionEvaluation` | `evaluation_boxplot`              | Boxplots of `completeness_rate` and `groundness_rate`.                                    |
-| `ExtractionEvaluation` | `evaluation_summary_range`        | Mean/range summary plot of evaluation metrics.                                                |
-| `ExtractionEvaluation` | `evaluation_distribution`         | Distribution histograms of evaluation scores.                                                 |
-| `PaperRelevance`       | `relevance_confidence_hist`       | Histogram of abstract screening confidence scores.                                            |
-| `PaperRelevance`       | `relevance_outcome_counts`        | Counts of relevant vs. discarded papers.                                                      |
-| `PaperMetadata`        | `paper_status_counts`             | Breakdown of `not_processed`, `usable`, and `discard` papers.                           |
+| Target Model             | Operation                           | Description                                                                                                          |
+| :----------------------- | :---------------------------------- | :------------------------------------------------------------------------------------------------------------------- |
+| `PeptideEntry`         | `peptide_column_completion`       | Non-null completion percentage across all extracted columns.                                                         |
+| `PeptideEntry`         | `peptide_length_distribution`     | Histogram/bar chart of peptide sequence lengths.                                                                     |
+| `PeptideEntry`         | `extractions_per_paper`           | Distribution of extracted entry counts per paper.                                                                    |
+| `PeptideEntry`         | `peptide_morphology_distribution` | Counts of `type` morphology classes (`hydrogel`, `fiber`, `amyloid`, `none`, etc.).                                  |
+| `PeptideEntry`         | `peptide_run_comparison`          | Side-by-side comparison of total entries, unique papers, and mean completion across `run_identifier` values.         |
+| `PeptideEntry`         | `peptideminer_categorical_accuracy` | Grouped bar chart of 7-field categorical accuracy (PeptideMiner Fig. 4c style; supports `overlay_audit_adjustments`). |
+| `PeptideEntry`         | `peptideminer_numerical_mae`      | Violin plot or Raw-vs-Adjusted grouped bar chart of `[0, 1]`-normalized numerical MAE (PeptideMiner Fig. 4d style).  |
+| `PeptideEntry`         | `golden_benchmark_summary`        | Grouped bar chart of the 6 core Strict 1-to-1 `GoldenBenchmarkReport` metrics (supports `overlay_audit_adjustments`). |
+| `PeptideEntry`         | `per_paper_benchmark_breakdown`   | 2-panel per-PMID heatmap (`MICRO` / `MACRO` / `MEDIAN` summary rows) + aligned manual row counts bar chart.          |
+| `PeptideEntry`         | `per_paper_categorical_grid`      | Small-multiples grid of per-paper accuracy across all 7 categorical columns + `LLM Rows / Paper`.                    |
+| `PeptideEntry`         | `per_paper_recall_grid`           | 2×3 grid of per-paper 1-to-1 Sequence/Condition Recall & Precision + `Manual Rows / Paper`.                          |
+| `PeptideEntry`         | `per_paper_numerical_mae_grid`    | 2×3 grid of per-paper `[0, 1]`-normalized MAE per numerical field + `LLM Rows / Paper`.                              |
+| `ExtractionEvaluation` | `evaluation_boxplot`              | Boxplots of `groundness_rate`, `faithfulness_rate`, and `completeness_rate`.                                         |
+| `ExtractionEvaluation` | `evaluation_summary_range`        | Min–max vertical range bars with mean markers across evaluation metrics.                                             |
+| `ExtractionEvaluation` | `evaluation_distribution`         | Dodged distribution histograms of evaluation metric rates.                                                           |
+| `PaperRelevance`       | `relevance_confidence_hist`       | Histogram of abstract screening confidence scores split by `is_relevant`.                                            |
+| `PaperRelevance`       | `relevance_outcome_counts`        | Counts of relevant vs. discarded papers.                                                                             |
+| `PaperMetadata`        | `paper_status_counts`             | Breakdown of `not_processed`, `usable`, and `discard` papers (grouped by `dataset_subset`).                          |
+
+> [!TIP]
+> For mathematical definitions of all benchmark metrics, Micro vs. Macro vs. Median aggregation formulas, and visual reading guides for the Raw vs. Audit-Adjusted overlay charts and per-paper grids, see [benchmarks.md](benchmarks.md#8-benchmark-diagrams--how-to-read-them).

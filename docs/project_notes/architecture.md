@@ -40,8 +40,9 @@ flowchart TD
 
     subgraph S5["5. Evaluation, Benchmarking & Visualization"]
         PE -->|"evaluate_extraction"| EE[("ExtractionEvaluation\n(completeness, groundness)")]
-        PE -->|"benchmark_run_against_golden"| GB["GoldenBenchmarkReport\n(Precision / Recall / F1)"]
-        PE & EE & PR & PM -->|"visualize()"| VIZ["PNG / SVG Diagrams"]
+        PE -->|"audit_run_against_golden"| GDA[("GoldenDisagreementAudit")]
+        PE & GDA -->|"benchmark_run_against_golden /\nbenchmark_run_with_audit"| GB["Golden & PeptideMiner Reports\n(Raw & Audit-Adjusted)"]
+        PE & EE & PR & PM & GDA -->|"visualize()"| VIZ["PNG / SVG Diagrams"]
     end
 ```
 
@@ -139,10 +140,10 @@ uv run src/peptide_extractor/cli.py visualize \
 | `relevance.py` | Single and bulk abstract relevance screening (`screen_papers`, `bulk_screen_papers`). |
 | `extraction.py` | Single-pass, raw-PDF, two-pass factored, and agentic-routed extraction (`run_extraction`, `run_factored_extraction`). |
 | `agentic/` | Multi-agent extraction orchestrator (`ExtractionOrchestrator`, `EntityScoutAgent`, `ProseExtractorAgent`, `TableExtractorAgent`, `FigureExtractorAgent`, `ReviewerAgent`, `RefinerAgent`, and `chemistry_sandbox.py`). See [agentic_extraction.md](agentic_extraction.md). |
-| `evaluation.py` | Reference-free completeness and grounding verification (`evaluate_extraction`). |
-| `golden_benchmark.py` | Strict 1-to-1 precision/recall/F1 benchmarking (`benchmark_run_against_golden`, `diagnose_run_per_pmid`) and PeptideMiner paper-protocol comparison (`benchmark_run_peptideminer_vs_paper` across the 23 `PEPTIDEMINER_TEST_PMIDS`). |
-| `golden_auditor.py` | Evidence-grounded disagreement auditor resolving `evidence_span` tags to verbatim quotes / table images and adjudicating LLM vs golden-dataset discrepancies. |
-| `visualization.py` | Matplotlib/Seaborn plotting suite (`visualize`) across all pipeline tables, including PeptideMiner Fig. 4c/4d-style accuracy bar charts (`peptideminer_categorical_accuracy`) and normalized MAE violin plots (`peptideminer_numerical_mae`). |
+| `evaluation.py` | Reference-free completeness and grounding verification (`evaluate_extraction`). See [benchmarks.md](benchmarks.md#7-benchmark-type-5-reference-free-extraction-evaluation). |
+| `golden_benchmark.py` | Strict 1-to-1 precision/recall/F1 benchmarking (`benchmark_run_against_golden`, `diagnose_run_per_pmid`), PeptideMiner paper-protocol comparison (`benchmark_run_peptideminer_vs_paper` across the 23 `PEPTIDEMINER_TEST_PMIDS`), and audit-adjusted scoring (`benchmark_run_with_audit`). See [benchmarks.md](benchmarks.md). |
+| `golden_auditor.py` | Evidence-grounded disagreement auditor resolving `evidence_span` tags to verbatim quotes / table images and adjudicating LLM vs golden-dataset discrepancies. See [golden_auditor.md](golden_auditor.md). |
+| `visualization.py` | Matplotlib/Seaborn plotting suite (`visualize`) across all pipeline tables, including Raw-vs-Audit-Adjusted overlay charts (`peptideminer_categorical_accuracy`, `peptideminer_numerical_mae`, `golden_benchmark_summary`) and per-paper diagnostic grids/heatmaps. See [benchmarks.md](benchmarks.md#8-benchmark-diagrams--how-to-read-them) and [providers_and_data.md](providers_and_data.md#3-visualization-framework-visualizationpy). |
 | `azure_storage.py` | Azure Blob Storage upload/download with local filesystem caching. |
 | `schemas.py` | Pydantic schemas for relevance screening (`RelevanceResult`, `BulkRelevanceResults`). |
 | `utils.py` | DOI normalization, text cleaning, UTC timestamps, sequence utilities. |

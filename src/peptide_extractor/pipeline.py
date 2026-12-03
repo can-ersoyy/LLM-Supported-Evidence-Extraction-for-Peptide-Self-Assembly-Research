@@ -1335,15 +1335,6 @@ if __name__ == "__main__":
     #    export_csv_path="docs/audit_report_v3.csv",
     # )
 
-    from peptide_extractor.db.peptide_entry import ExtractionMode
-    from peptide_extractor.golden_benchmark import (
-        PEPTIDEMINER_TEST_PMIDS,
-        compare_runs,
-        compare_runs_peptideminer,
-        format_peptideminer_comparison,
-        load_peptideminer_paper_baselines,
-    )
-
     # res = ingest_manual_pdfs(
     #    pdf_dir="manual_pdfs",
     #    skip_existing_content=True,
@@ -1365,19 +1356,6 @@ if __name__ == "__main__":
     # )
     # print(f"Fails: {fails}, Run identifier: {identifier}")
 
-    # # Toggle to False if you only want to re-run benchmarks & plots on existing runs.
-    # RUN_NEW_EXTRACTION = True
-    # NEW_RUN_LABEL = "Ours Hybrid (FigFix)"
-    #
-    # benchmark_runs: dict[int, str] = {
-    #     1795720826: "Ours Standard",
-    #     1795723983: "Ours PM-Proto",
-    #     1795725257: "Ours Hybrid",
-    #     1795731217: "Ours Direct PDF",
-    # }
-    #
-    # target_per_paper_run_id: int = 1795725257
-    #
     # # 1. Run one new extraction on the 23 PeptideMiner test papers
     # if RUN_NEW_EXTRACTION:
     #     start_time = time.time()
@@ -1418,180 +1396,16 @@ if __name__ == "__main__":
     #     )
     #     adj_reports_exclude[run_id] = adj_report
     #     print(adj_report.format_report())
-    #
-    # # 3. Print Raw vs Synthetic vs Audit-Adjusted+Synthetic comparisons
-    # with get_session_context() as s:
-    #     manual_entries = s.exec(
-    #         select(PeptideEntry).where(
-    #             PeptideEntry.run_identifier == 0,
-    #             PeptideEntry.extraction_mode == ExtractionMode.MANUAL,
-    #             PeptideEntry.pmid.in_(list(PEPTIDEMINER_TEST_PMIDS)),  # type: ignore[union-attr]
-    #         )
-    #     ).all()
-    #
-    # pm_adj_reports = {}
-    # pm_syn_reports = {}
-    # print("\n=== Golden Dataset Benchmark: Raw vs Synthetic vs Audit-Adj+Synthetic ===")
-    # for base_name, base_entries in load_peptideminer_paper_baselines().items():
-    #     pm_base = compare_runs_peptideminer(manual_entries, base_entries)
-    #     pm_adj_reports[base_name] = pm_base
-    #     pm_syn_reports[base_name] = pm_base
-    #     g_raw = compare_runs(manual_entries, base_entries, synthetic_sampling=False)
-    #     g_syn = compare_runs(manual_entries, base_entries, synthetic_sampling=True)
-    #     print(
-    #         f"{base_name:34s} | RAW: AsmR={g_raw.assembling_condition_recall:5.1%} "
-    #         f"NoneR={g_raw.none_condition_recall:5.1%} P={g_raw.condition_precision:5.1%} | "
-    #         f"SYN: AsmR={g_syn.assembling_condition_recall:5.1%} "
-    #         f"NoneR={g_syn.none_condition_recall:5.1%} P={g_syn.condition_precision:5.1%}"
-    #     )
-    #
-    # for run_id, run_label in benchmark_runs.items():
-    #     adj_pm = adj_reports_exclude[run_id].adjusted_peptideminer
-    #     if adj_pm is not None:
-    #         pm_adj_reports[f"{run_label} (Adj)"] = adj_pm
-    #
-    #     g_raw = benchmark_run_against_golden(
-    #         llm_run_identifier=run_id,
-    #         pmids=PEPTIDEMINER_TEST_PMIDS,
-    #         synthetic_sampling=False,
-    #     )
-    #     g_syn = benchmark_run_against_golden(
-    #         llm_run_identifier=run_id,
-    #         pmids=PEPTIDEMINER_TEST_PMIDS,
-    #         synthetic_sampling=True,
-    #     )
-    #     adj_syn = benchmark_run_with_audit(
-    #         llm_run_identifier=run_id,
-    #         pmids=PEPTIDEMINER_TEST_PMIDS,
-    #         uncurated_llm_handling="exclude_from_fp",
-    #         synthetic_sampling=True,
-    #     )
-    #     print(
-    #         f"{run_label:34s} | RAW: AsmR={g_raw.assembling_condition_recall:5.1%} "
-    #         f"NoneR={g_raw.none_condition_recall:5.1%} P={g_raw.condition_precision:5.1%} | "
-    #         f"SYN: AsmR={g_syn.assembling_condition_recall:5.1%} "
-    #         f"NoneR={g_syn.none_condition_recall:5.1%} P={g_syn.condition_precision:5.1%} | "
-    #         f"ADJ+SYN: AsmR={adj_syn.adjusted_golden.assembling_condition_recall:5.1%} "
-    #         f"NoneR={adj_syn.adjusted_golden.none_condition_recall:5.1%} "
-    #         f"P={adj_syn.adjusted_golden.condition_precision:5.1%}"
-    #     )
-    #     if adj_syn.adjusted_peptideminer is not None:
-    #         pm_syn_reports[f"{run_label} (Adj+Syn)"] = adj_syn.adjusted_peptideminer
-    #
-    # print("\n=== PeptideMiner Paper Protocol: Baselines vs Audit-Adjusted Runs ===")
-    # print(format_peptideminer_comparison(pm_adj_reports))
-    # print("\n=== PeptideMiner Paper Protocol: Baselines vs Audit-Adjusted + Synthetic Runs ===")
-    # print(format_peptideminer_comparison(pm_syn_reports))
-    #
-    # # 4. Generate presentation-style benchmark diagrams (matching data/diagrams/presentation_plots)
-    # viz_ts = int(time.time())
-    # plots_root = get_project_root() / "data" / "diagrams" / f"{viz_ts}_presentation_plots"
-    #
-    # combined_results, _ = run_visualization(
-    #     operations=[
-    #         "peptideminer_categorical_accuracy",
-    #         "peptideminer_numerical_mae",
-    #         "golden_benchmark_summary",
-    #     ],
-    #     model="peptide_entry",
-    #     output_dir=plots_root / "combined_raw_vs_adj",
-    #     viz_run_identifier=viz_ts,
-    #     plot_kwargs={
-    #         "include_paper_baselines": True,
-    #         "paper_baselines": ["PeptideMiner Fine-tuned (GPT-3.5)"],
-    #         "run_labels": benchmark_runs,
-    #         "overlay_audit_adjustments": True,
-    #         "min_confidence": 0.8,
-    #         "prefer_human_verdict": True,
-    #         "uncurated_llm_handling": "exclude_from_fp",
-    #     },
-    #     run_identifier=[0, *benchmark_runs.keys()],
-    #     pmid=list(PEPTIDEMINER_TEST_PMIDS),
-    # )
-    # print(
-    #     "\nSaved combined Raw vs Audit-Adjusted plots: "
-    #     f"{[str(r.output_path) for r in combined_results.values()]}"
-    # )
-    #
-    # per_paper_ops = [
-    #     "per_paper_categorical_grid",
-    #     "per_paper_recall_grid",
-    #     "per_paper_numerical_mae_grid",
-    # ]
-    # for subdir, apply_adj in (
-    #     ("per_paper_grids_raw", False),
-    #     ("per_paper_grids_audit_adjusted", True),
-    # ):
-    #     grid_results, _ = run_visualization(
-    #         operations=per_paper_ops,
-    #         model="peptide_entry",
-    #         output_dir=plots_root / subdir,
-    #         viz_run_identifier=viz_ts,
-    #         plot_kwargs={
-    #             "run_labels": {
-    #                 target_per_paper_run_id: benchmark_runs[target_per_paper_run_id]
-    #             },
-    #             "apply_audit_adjustments": apply_adj,
-    #             "min_confidence": 0.8,
-    #             "prefer_human_verdict": True,
-    #             "uncurated_llm_handling": "exclude_from_fp",
-    #         },
-    #         run_identifier=[0, target_per_paper_run_id],
-    #         pmid=list(PEPTIDEMINER_TEST_PMIDS),
-    #     )
-    #     print(
-    #         f"Saved {subdir}: {[str(r.output_path) for r in grid_results.values()]}"
-    #     )
 
-    # Run extraction on the 10 dev benchmark papers (DEV_BENCHMARK_PMIDS) & print benchmark results (no audit)
-    from peptide_extractor.golden_benchmark import (
-        DEV_BENCHMARK_PMIDS,
-        diagnose_run_per_pmid,
-    )
-
-    start_time = time.time()
-    fails, dev_run_id = run_peptide_extraction(
-        provider="google",
-        model_name="gemini-3.5-flash-lite",
-        delay_seconds=4,
-        agentic=True,
-        hybrid_protocol=True,
-        tables_as_images=True,
-        images_as_images=True,
-        table_provider="google",
-        table_model_name="gemini-3.5-flash-lite",
-        max_refinement_rounds=2,
-        max_retries=2,
-        retry_delay=5.0,
-        pmid=DEV_BENCHMARK_PMIDS,
-    )
-    print(
-        f"\nDEV_BENCHMARK_PMIDS extraction finished in {time.time() - start_time:.1f}s | "
-        f"run_id={dev_run_id} | failed_paper_ids={fails}"
-    )
-
-    print(f"\n=== Golden Dataset Benchmark (RAW) — Run {dev_run_id} ===")
-    print(
-        benchmark_run_against_golden(
-            llm_run_identifier=dev_run_id,
-            pmids=DEV_BENCHMARK_PMIDS,
-            synthetic_sampling=False,
-        ).format_report()
-    )
-
-    print(f"\n=== Golden Dataset Benchmark (SYNTHETIC SAMPLING) — Run {dev_run_id} ===")
-    print(
-        benchmark_run_against_golden(
-            llm_run_identifier=dev_run_id,
-            pmids=DEV_BENCHMARK_PMIDS,
-            synthetic_sampling=True,
-        ).format_report()
-    )
+    from peptide_extractor.golden_benchmark import PEPTIDEMINER_TEST_PMIDS, diagnose_run_per_pmid
 
     _, per_pmid_table = diagnose_run_per_pmid(
-        llm_run_identifier=dev_run_id,
-        pmids=DEV_BENCHMARK_PMIDS,
+        llm_run_identifier=1796289257,
+        pmids=PEPTIDEMINER_TEST_PMIDS,
         synthetic_sampling=False,
+        apply_assumptions=True,
+        apply_audit_adjustments=True,
     )
-    print(f"\n=== Per-Paper Diagnostics (RAW) — Run {dev_run_id} ===")
+    
+    print(f"\n=== Per-Paper Diagnostics (RAW) — Run 1796289257 ===")
     print(per_pmid_table)

@@ -126,6 +126,9 @@ All three modes share the exact same 6-agent architecture and deterministic sand
 | **Hybrid Grounded** *(best-of-both-worlds)* | `hybrid_protocol=True` | Keeps strictly evidence-grounded extraction (no synthetic sampling, no pH guessing) while enforcing canonical non-null `type`, `"Free"` terminal defaults, and strict protecting-group vs `conjugate_partner` hygiene. |
 | **PeptideMiner Paper Protocol** | `peptideminer_protocol=True` | Mirrors Yang et al. (`arXiv:2411.05421v1`, Methods p. 9) for apples-to-apples ablation: uniform 6-point range sampling, `0.8×/0.9×` & `1.1×/1.2×` critical-value bracketing, MW `mg/ml` conversion, solvent-based pH estimation, and `25.0 °C` RT fallback. |
 
+> [!NOTE]
+> For how these extraction modes are scored under the **Strict 1-to-1 Golden Benchmark**, **PeptideMiner Paper Protocol**, **Per-Paper Micro/Macro/Median Diagnostics**, and **Audit-Adjusted Benchmarking**, see [benchmarks.md](benchmarks.md).
+
 ---
 
 ## 6. Configuration & Usage

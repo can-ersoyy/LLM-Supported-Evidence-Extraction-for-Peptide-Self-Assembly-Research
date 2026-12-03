@@ -32,7 +32,7 @@ flowchart LR
 3. **Fallback (`"xml"`)**: Treated as JATS XML.
 
 > [!NOTE]
-> For Docker and standalone GROBID server setup instructions, see [docs/project_notes/grobid_setup.md](project_notes/grobid_setup.md).
+> For Docker and standalone GROBID server setup instructions, see [grobid_setup.md](grobid_setup.md).
 
 ---
 
@@ -66,7 +66,7 @@ Example resulting ID paths:
 
 ### 2.3 Node Lookup (`get_node_by_id`)
 
-`get_node_by_id(paper_tree, id)` strips square brackets (`[` / `]`) and traverses the tree to return the exact `Node` object matching a citation tag. This is used during grounding evaluation (`evaluation.py`) to resolve LLM-cited `evidence_span` tags back to the exact sentence, table, or figure.
+`get_node_by_id(paper_tree, id)` strips square brackets (`[` / `]`) and traverses the tree to return the exact `Node` object matching a citation tag. This is used during reference-free grounding evaluation (`evaluation.py`, see [benchmarks.md](benchmarks.md#7-benchmark-type-5-reference-free-extraction-evaluation)) and golden disagreement auditing (`golden_auditor.py`, see [golden_auditor.md](golden_auditor.md)) to resolve LLM-cited `evidence_span` tags back to the exact sentence, table, or figure.
 
 ---
 

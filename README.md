@@ -26,6 +26,17 @@
   - [Orchestration Flow & Six Agent Roles (Scout, Prose, Table, Figure, Reviewer, Refiner)](docs/project_notes/agentic_extraction.md#2-orchestration-flow)
   - [Deterministic Chemistry Sandbox](docs/project_notes/agentic_extraction.md#4-deterministic-chemistry-sandbox-chemistry_sandboxpy)
   - [Opt-In Protocol Modes (`standard`, `hybrid_protocol`, `peptideminer_protocol`)](docs/project_notes/agentic_extraction.md#5-opt-in-extraction-protocol-modes)
+- **[Benchmarking, Evaluation Metrics & Diagrams](docs/project_notes/benchmarks.md)**:
+  - [Benchmark & Evaluation Taxonomy](docs/project_notes/benchmarks.md#1-benchmark--evaluation-taxonomy)
+  - [Strict 1-to-1 Golden Dataset Benchmark](docs/project_notes/benchmarks.md#3-benchmark-type-1-strict-1-to-1-golden-dataset-benchmark)
+  - [PeptideMiner Paper Evaluation Protocol (Fig. 4c & 4d)](docs/project_notes/benchmarks.md#4-benchmark-type-2-peptideminer-paper-evaluation-protocol)
+  - [Per-Paper Diagnostics (Micro / Macro / Median) & Audit-Adjusted Benchmarking](docs/project_notes/benchmarks.md#5-benchmark-type-3-per-paper-diagnostics--aggregation-modes)
+  - [Reference-Free Completeness & Groundness Evaluation](docs/project_notes/benchmarks.md#7-benchmark-type-5-reference-free-extraction-evaluation)
+  - [Benchmark Diagrams & How to Read Them](docs/project_notes/benchmarks.md#8-benchmark-diagrams--how-to-read-them)
+- **[Evidence-Grounded Golden Disagreement Auditor](docs/project_notes/golden_auditor.md)**:
+  - [Disagreement Collection (`FIELD_MISMATCH`, `LLM_ONLY_ENTRY`, `MANUAL_ONLY_ENTRY`)](docs/project_notes/golden_auditor.md#2-stage-1-disagreement-collection-collect_disagreements)
+  - [Source Document Parsing & AST Evidence Resolution](docs/project_notes/golden_auditor.md#3-stage-2-source-document-parsing--evidence-resolution)
+  - [Independent LLM/VLM Adjudication & Reporting](docs/project_notes/golden_auditor.md#4-stage-3-independent-llmvlm-adjudication-adjudicate_candidate)
 - **[Literature Providers, Storage & Visualization](docs/project_notes/providers_and_data.md)**:
   - [Literature Providers & Full-Text Fetching](docs/project_notes/providers_and_data.md#1-literature-providers-providerspy)
   - [Azure Blob Storage & Caching](docs/project_notes/providers_and_data.md#2-azure-blob-storage--local-caching-azure_storagepy)

@@ -1222,12 +1222,16 @@ def format_per_pmid_diagnostics(diagnostics: Sequence[PmidDiagnostic]) -> str:
     """Format per-PMID diagnostics as an aligned summary table plus macro/median vs micro stats."""
     header = (
         f"{'PMID':<10} {'Rows(M/L/Hit)':>13} {'CondR':>6} {'CondP':>6} {'CondF1':>7} "
-        f"{'Seq(M/L/O)':>11} {'AsmR':>6} {'PM-Avg':>7}"
+        f"{'Seq(M/L/O)':>11} {'SeqR':>6} {'SeqP':>6} {'AsmR':>6} {'NoneR':>6} {'PM-Avg':>7}"
     )
     lines = [header, "-" * len(header)]
     for d in diagnostics:
         rows_col = f"{d.manual_rows}/{d.llm_rows}/{d.matched_rows}"
         seq_col = f"{d.manual_seqs}/{d.llm_seqs}/{d.seq_overlap}"
+        seq_r_col = f"{d.sequence_recall:>5.1%}" if d.manual_seqs > 0 else f"{'-':>6}"
+        seq_p_col = f"{d.sequence_precision:>5.1%}" if d.llm_seqs > 0 else f"{'-':>6}"
+        asm_col = f"{d.assembling_recall:>5.1%}" if d.manual_assembling > 0 else f"{'-':>6}"
+        none_col = f"{d.none_recall:>5.1%}" if d.manual_none > 0 else f"{'-':>6}"
         pm_col = (
             f"{d.pm_avg_categorical_accuracy:>6.1%}"
             if d.pm_avg_categorical_accuracy is not None
@@ -1236,7 +1240,7 @@ def format_per_pmid_diagnostics(diagnostics: Sequence[PmidDiagnostic]) -> str:
         lines.append(
             f"{d.pmid:<10} {rows_col:>13} {d.condition_recall:>5.1%} "
             f"{d.condition_precision:>5.1%} {d.condition_f1:>6.1%} "
-            f"{seq_col:>11} {d.assembling_recall:>5.1%} {pm_col}"
+            f"{seq_col:>11} {seq_r_col:>6} {seq_p_col:>6} {asm_col:>6} {none_col:>6} {pm_col}"
         )
 
     if diagnostics:
@@ -1247,6 +1251,20 @@ def format_per_pmid_diagnostics(diagnostics: Sequence[PmidDiagnostic]) -> str:
         micro_p = tot_hit / tot_l if tot_l else 0.0
         micro_f1 = (2 * micro_p * micro_r / (micro_p + micro_r)) if (micro_p + micro_r) else 0.0
 
+        tot_m_seq = sum(d.manual_seqs for d in diagnostics)
+        tot_l_seq = sum(d.llm_seqs for d in diagnostics)
+        tot_o_seq = sum(d.seq_overlap for d in diagnostics)
+        micro_seq_r = f"{(tot_o_seq / tot_m_seq):>5.1%}" if tot_m_seq else f"{'-':>6}"
+        micro_seq_p = f"{(tot_o_seq / tot_l_seq):>5.1%}" if tot_l_seq else f"{'-':>6}"
+
+        tot_m_asm = sum(d.manual_assembling for d in diagnostics)
+        tot_hit_asm = sum(d.matched_assembling for d in diagnostics)
+        micro_asm_r = f"{(tot_hit_asm / tot_m_asm):>5.1%}" if tot_m_asm else f"{'-':>6}"
+
+        tot_m_none = sum(d.manual_none for d in diagnostics)
+        tot_hit_none = sum(d.matched_none for d in diagnostics)
+        micro_none_r = f"{(tot_hit_none / tot_m_none):>5.1%}" if tot_m_none else f"{'-':>6}"
+
         with_manual = [d for d in diagnostics if d.manual_rows > 0]
         macro_r = sum(d.condition_recall for d in with_manual) / len(with_manual) if with_manual else 0.0
         macro_p = sum(d.condition_precision for d in with_manual) / len(with_manual) if with_manual else 0.0
@@ -1254,6 +1272,22 @@ def format_per_pmid_diagnostics(diagnostics: Sequence[PmidDiagnostic]) -> str:
         med_r = median([d.condition_recall for d in with_manual]) if with_manual else 0.0
         med_p = median([d.condition_precision for d in with_manual]) if with_manual else 0.0
         med_f1 = median([d.condition_f1 for d in with_manual]) if with_manual else 0.0
+
+        seq_r_vals = [d.sequence_recall for d in diagnostics if d.manual_seqs > 0]
+        macro_seq_r = f"{(sum(seq_r_vals) / len(seq_r_vals)):>5.1%}" if seq_r_vals else f"{'-':>6}"
+        med_seq_r = f"{median(seq_r_vals):>5.1%}" if seq_r_vals else f"{'-':>6}"
+
+        seq_p_vals = [d.sequence_precision for d in diagnostics if d.llm_seqs > 0]
+        macro_seq_p = f"{(sum(seq_p_vals) / len(seq_p_vals)):>5.1%}" if seq_p_vals else f"{'-':>6}"
+        med_seq_p = f"{median(seq_p_vals):>5.1%}" if seq_p_vals else f"{'-':>6}"
+
+        asm_vals = [d.assembling_recall for d in diagnostics if d.manual_assembling > 0]
+        macro_asm_r = f"{(sum(asm_vals) / len(asm_vals)):>5.1%}" if asm_vals else f"{'-':>6}"
+        med_asm_r = f"{median(asm_vals):>5.1%}" if asm_vals else f"{'-':>6}"
+
+        none_vals = [d.none_recall for d in diagnostics if d.manual_none > 0]
+        macro_none_r = f"{(sum(none_vals) / len(none_vals)):>5.1%}" if none_vals else f"{'-':>6}"
+        med_none_r = f"{median(none_vals):>5.1%}" if none_vals else f"{'-':>6}"
 
         pm_vals = [
             d.pm_avg_categorical_accuracy
@@ -1266,15 +1300,19 @@ def format_per_pmid_diagnostics(diagnostics: Sequence[PmidDiagnostic]) -> str:
         lines.append("-" * len(header))
         lines.append(
             f"{'MICRO':<10} {f'{tot_m}/{tot_l}/{tot_hit}':>13} {micro_r:>5.1%} "
-            f"{micro_p:>5.1%} {micro_f1:>6.1%}"
+            f"{micro_p:>5.1%} {micro_f1:>6.1%} "
+            f"{f'{tot_m_seq}/{tot_l_seq}/{tot_o_seq}':>11} "
+            f"{micro_seq_r:>6} {micro_seq_p:>6} {micro_asm_r:>6} {micro_none_r:>6}"
         )
         lines.append(
             f"{'MACRO':<10} {'(per-paper)':>13} {macro_r:>5.1%} "
-            f"{macro_p:>5.1%} {macro_f1:>6.1%} {'':>11} {'':>6} {macro_pm}"
+            f"{macro_p:>5.1%} {macro_f1:>6.1%} {'':>11} "
+            f"{macro_seq_r:>6} {macro_seq_p:>6} {macro_asm_r:>6} {macro_none_r:>6} {macro_pm}"
         )
         lines.append(
             f"{'MEDIAN':<10} {'(per-paper)':>13} {med_r:>5.1%} "
-            f"{med_p:>5.1%} {med_f1:>6.1%} {'':>11} {'':>6} {med_pm}"
+            f"{med_p:>5.1%} {med_f1:>6.1%} {'':>11} "
+            f"{med_seq_r:>6} {med_seq_p:>6} {med_asm_r:>6} {med_none_r:>6} {med_pm}"
         )
 
     detail_lines = []
