@@ -636,6 +636,39 @@ def _synthetic_dedup_key(entry: PeptideEntry) -> tuple[Any, ...]:
     )
 
 
+def apply_default_assumptions(
+    entries: Sequence[PeptideEntry],
+) -> list[PeptideEntry]:
+    """Apply standard biochemical default assumptions to in-memory clones of PeptideEntry rows.
+
+    Operates strictly on in-memory clones without mutating input objects or DB rows:
+    - ``temperature`` -> ``25.0`` °C when omitted (room temperature)
+    - ``ph`` -> ``estimate_ph_from_solution(solution, solvent)`` when omitted
+      (e.g., ``H2O`` -> ``7.0``, ``PBS`` -> ``7.4``, ``Methanol/H2O`` -> ``8.3``)
+    - ``n_terminal`` / ``c_terminal`` -> ``"Free"`` when omitted
+    - ``volume_ratio`` -> ``"1"`` when omitted for a neat single-component solvent
+    """
+    cloned = [_clone_peptide_entry(e) for e in entries]
+    for e in cloned:
+        if e.temperature is None:
+            e.temperature = 25.0
+        if e.ph is None:
+            est_ph = estimate_ph_from_solution(e.solution, e.solvent)
+            if est_ph is not None:
+                e.ph = est_ph
+        if not _is_nonnull(e.n_terminal):
+            e.n_terminal = "Free"
+        if not _is_nonnull(e.c_terminal):
+            e.c_terminal = "Free"
+        if (
+            not _is_nonnull(e.volume_ratio)
+            and e.solution
+            and _is_single_neat_solvent(e.solution)
+        ):
+            e.volume_ratio = "1"
+    return cloned
+
+
 def expand_entries_peptideminer_synthetic(
     entries: Sequence[PeptideEntry],
     config: Optional[SyntheticSamplingConfig] = None,
@@ -645,26 +678,10 @@ def expand_entries_peptideminer_synthetic(
     Operates strictly on in-memory clones without mutating input objects or DB rows.
     """
     cfg = config if config is not None else SyntheticSamplingConfig()
-    base_entries = [_clone_peptide_entry(e) for e in entries]
-
     if cfg.apply_peptideminer_defaults:
-        for e in base_entries:
-            if e.temperature is None:
-                e.temperature = 25.0
-            if e.ph is None:
-                est_ph = estimate_ph_from_solution(e.solution, e.solvent)
-                if est_ph is not None:
-                    e.ph = est_ph
-            if not _is_nonnull(e.n_terminal):
-                e.n_terminal = "Free"
-            if not _is_nonnull(e.c_terminal):
-                e.c_terminal = "Free"
-            if (
-                not _is_nonnull(e.volume_ratio)
-                and e.solution
-                and _is_single_neat_solvent(e.solution)
-            ):
-                e.volume_ratio = "1"
+        base_entries = apply_default_assumptions(entries)
+    else:
+        base_entries = [_clone_peptide_entry(e) for e in entries]
 
     result: list[PeptideEntry] = list(base_entries)
     seen_keys: set[tuple[Any, ...]] = {_synthetic_dedup_key(e) for e in base_entries}
@@ -775,6 +792,7 @@ def compare_runs(
     llm_entries: Sequence[PeptideEntry],
     min_similarity: float = 0.1,
     *,
+    apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> GoldenBenchmarkReport:
@@ -783,6 +801,8 @@ def compare_runs(
         llm_entries = expand_entries_peptideminer_synthetic(
             llm_entries, config=synthetic_config
         )
+    elif apply_assumptions:
+        llm_entries = apply_default_assumptions(llm_entries)
     manual_pmids = {e.pmid for e in manual_entries}
     llm_pmids = {e.pmid for e in llm_entries}
     covered_pmids = manual_pmids & llm_pmids
@@ -912,6 +932,7 @@ def benchmark_run_against_golden(
     session: Optional[Session] = None,
     min_similarity: float = 0.1,
     *,
+    apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> GoldenBenchmarkReport:
@@ -936,6 +957,7 @@ def benchmark_run_against_golden(
             manual,
             llm,
             min_similarity=min_similarity,
+            apply_assumptions=apply_assumptions,
             synthetic_sampling=synthetic_sampling,
             synthetic_config=synthetic_config,
         )
@@ -1055,6 +1077,7 @@ def compare_runs_per_pmid(
     pm_manual_entries: Optional[Sequence[PeptideEntry]] = None,
     pm_llm_entries: Optional[Sequence[PeptideEntry]] = None,
     min_similarity: float = 0.1,
+    apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> list[PmidDiagnostic]:
@@ -1067,6 +1090,10 @@ def compare_runs_per_pmid(
             pm_llm_entries = expand_entries_peptideminer_synthetic(
                 pm_llm_entries, config=synthetic_config
             )
+    elif apply_assumptions:
+        llm_entries = apply_default_assumptions(llm_entries)
+        if pm_llm_entries is not None:
+            pm_llm_entries = apply_default_assumptions(pm_llm_entries)
     m_by_pmid: dict[str, list[PeptideEntry]] = defaultdict(list)
     for e in manual_entries:
         m_by_pmid[e.pmid].append(e)
@@ -1101,7 +1128,12 @@ def compare_runs_per_pmid(
         l_asm = len(l_list) - l_none
 
         if m_list and l_list:
-            rep = compare_runs(m_list, l_list, min_similarity=min_similarity)
+            rep = compare_runs(
+                m_list,
+                l_list,
+                min_similarity=min_similarity,
+                apply_assumptions=False,
+            )
             matched_asm = rep.matched_assembling_pairs
             matched_none = rep.matched_none_pairs
             asm_rec = rep.assembling_condition_recall
@@ -1126,7 +1158,9 @@ def compare_runs_per_pmid(
             pm_m = pm_m_by_pmid.get(pmid, [])
             pm_l = pm_l_by_pmid.get(pmid, [])
             if pm_m and pm_l:
-                pm_rep = compare_runs_peptideminer(pm_m, pm_l)
+                pm_rep = compare_runs_peptideminer(
+                    pm_m, pm_l, apply_assumptions=False
+                )
                 if pm_rep.categorical_stats:
                     pm_avg_acc = sum(
                         s.normalized_accuracy for s in pm_rep.categorical_stats.values()
@@ -1271,6 +1305,7 @@ def diagnose_run_per_pmid(
     min_confidence: float = 0.8,
     prefer_human_verdict: bool = True,
     uncurated_llm_handling: Literal["exclude_from_fp", "promote_to_ground_truth"] = "exclude_from_fp",
+    apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
     export_csv_path: Optional[str | Path] = None,
@@ -1328,6 +1363,7 @@ def diagnose_run_per_pmid(
             llm,
             pm_manual_entries=pm_manual,
             pm_llm_entries=pm_llm,
+            apply_assumptions=apply_assumptions,
             synthetic_sampling=synthetic_sampling,
             synthetic_config=synthetic_config,
         )
@@ -1665,6 +1701,7 @@ def compare_runs_peptideminer(
     llm_entries: Sequence[PeptideEntry],
     numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
     *,
+    apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> PeptideMinerBenchmarkReport:
@@ -1673,6 +1710,8 @@ def compare_runs_peptideminer(
         llm_entries = expand_entries_peptideminer_synthetic(
             llm_entries, config=synthetic_config
         )
+    elif apply_assumptions:
+        llm_entries = apply_default_assumptions(llm_entries)
     bounds = (
         dict(numerical_bounds)
         if numerical_bounds is not None
@@ -1778,6 +1817,7 @@ def benchmark_run_peptideminer(
     session: Optional[Session] = None,
     numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
     *,
+    apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> PeptideMinerBenchmarkReport:
@@ -1802,6 +1842,7 @@ def benchmark_run_peptideminer(
             manual,
             llm,
             numerical_bounds=numerical_bounds,
+            apply_assumptions=apply_assumptions,
             synthetic_sampling=synthetic_sampling,
             synthetic_config=synthetic_config,
         )
@@ -1929,6 +1970,7 @@ def benchmark_run_peptideminer_vs_paper(
     session: Optional[Session] = None,
     numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
     *,
+    apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> tuple[dict[str, PeptideMinerBenchmarkReport], str]:
@@ -1971,6 +2013,7 @@ def benchmark_run_peptideminer_vs_paper(
             manual,
             llm,
             numerical_bounds=numerical_bounds,
+            apply_assumptions=apply_assumptions,
             synthetic_sampling=synthetic_sampling,
             synthetic_config=synthetic_config,
         )
@@ -2394,6 +2437,7 @@ def compute_audit_adjusted_benchmark(
     include_peptideminer_protocol: bool = True,
     min_similarity: float = 0.1,
     numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
+    apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> AuditAdjustedBenchmarkReport:
@@ -2427,6 +2471,7 @@ def compute_audit_adjusted_benchmark(
         manual_entries,
         llm_entries,
         min_similarity=min_similarity,
+        apply_assumptions=apply_assumptions,
         synthetic_sampling=synthetic_sampling,
         synthetic_config=synthetic_config,
     )
@@ -2435,6 +2480,7 @@ def compute_audit_adjusted_benchmark(
             manual_entries,
             llm_entries,
             numerical_bounds=numerical_bounds,
+            apply_assumptions=apply_assumptions,
             synthetic_sampling=synthetic_sampling,
             synthetic_config=synthetic_config,
         )
@@ -2446,6 +2492,7 @@ def compute_audit_adjusted_benchmark(
         adj_manual_for_golden,
         adj_llm,
         min_similarity=min_similarity,
+        apply_assumptions=apply_assumptions,
         synthetic_sampling=synthetic_sampling,
         synthetic_config=synthetic_config,
     )
@@ -2456,6 +2503,7 @@ def compute_audit_adjusted_benchmark(
             adj_manual_for_pm,
             adj_llm_all,
             numerical_bounds=numerical_bounds,
+            apply_assumptions=apply_assumptions,
             synthetic_sampling=synthetic_sampling,
             synthetic_config=synthetic_config,
         )
@@ -2481,6 +2529,7 @@ def benchmark_run_with_audit(
     include_peptideminer_protocol: bool = True,
     min_similarity: float = 0.1,
     numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
+    apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
     session: Optional[Session] = None,
@@ -2533,6 +2582,7 @@ def benchmark_run_with_audit(
             include_peptideminer_protocol=include_peptideminer_protocol,
             min_similarity=min_similarity,
             numerical_bounds=numerical_bounds,
+            apply_assumptions=apply_assumptions,
             synthetic_sampling=synthetic_sampling,
             synthetic_config=synthetic_config,
         )

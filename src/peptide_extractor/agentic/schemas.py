@@ -209,7 +209,8 @@ class AgenticExtractionConfig(BaseModel):
     enable_chemistry_sandbox: bool = True
     enable_reviewer: bool = True
     default_room_temperature: bool = True
-    estimate_solvent_ph: bool = False
+    estimate_solvent_ph: bool = True
+    strict_terminal_and_conjugate_hygiene: bool = True
     peptideminer_protocol: bool = Field(
         default=False,
         description=(
@@ -223,9 +224,10 @@ class AgenticExtractionConfig(BaseModel):
         default=False,
         description=(
             "Opt-in best-of-both-worlds mode: keeps strictly evidence-grounded extraction "
-            "(no synthetic range/critical-value sampling and no solvent pH guessing) while "
-            "enforcing canonical non-null phase types, 'Free' terminal defaults, MW mg/ml "
-            "standardization, 25.0 C RT fallback, and strict protecting-group vs conjugate_partner hygiene."
+            "(no synthetic range/critical-value sampling) while applying deterministic "
+            "biochemical defaults (canonical non-null phase types, 'Free' terminal defaults, "
+            "MW mg/ml standardization, 25.0 C RT fallback, solvent-based pH estimation, "
+            "and strict protecting-group vs conjugate_partner hygiene)."
         ),
     )
     max_refinement_rounds: int = Field(default=1, ge=0, le=3)

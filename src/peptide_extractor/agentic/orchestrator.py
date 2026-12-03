@@ -270,7 +270,11 @@ class ExtractionOrchestrator:
                     self.config.estimate_solvent_ph
                     or self.config.peptideminer_protocol
                 ),
-                strict_terminal_and_conjugate_hygiene=self.config.hybrid_protocol,
+                strict_terminal_and_conjugate_hygiene=(
+                    self.config.strict_terminal_and_conjugate_hygiene
+                    or self.config.hybrid_protocol
+                    or self.config.peptideminer_protocol
+                ),
             )
         else:
             val_report = DeterministicValidationReport(
@@ -353,7 +357,11 @@ class ExtractionOrchestrator:
                             self.config.estimate_solvent_ph
                             or self.config.peptideminer_protocol
                         ),
-                        strict_terminal_and_conjugate_hygiene=self.config.hybrid_protocol,
+                        strict_terminal_and_conjugate_hygiene=(
+                    self.config.strict_terminal_and_conjugate_hygiene
+                    or self.config.hybrid_protocol
+                    or self.config.peptideminer_protocol
+                ),
                     )
                     trace.validation_reports.append(val_report)
 

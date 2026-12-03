@@ -929,6 +929,31 @@ def test_peptideminer_protocol_opt_in_prompt_and_ph_estimation():
     assert cleaned_pm[0].ph == 8.3
     assert cleaned_pm[0].temperature == 25.0
 
+    # 5. All assumptions are enabled by default in both config and sandbox
+    default_cfg = AgenticExtractionConfig()
+    assert default_cfg.default_room_temperature is True
+    assert default_cfg.estimate_solvent_ph is True
+    assert default_cfg.strict_terminal_and_conjugate_hygiene is True
+
+    water_raw = [
+        PeptideLLMEntry(
+            sequence="FF",
+            type=PeptideAssemblyType.HYDROGEL,
+            solution="water",
+            solvent=None,
+            ph=None,
+            temperature=None,
+            n_terminal=None,
+            c_terminal=None,
+        )
+    ]
+    cleaned_auto, _ = sanitize_and_validate_entries(water_raw)
+    assert cleaned_auto[0].ph == 7.0
+    assert cleaned_auto[0].temperature == 25.0
+    assert cleaned_auto[0].n_terminal == "Free"
+    assert cleaned_auto[0].c_terminal == "Free"
+    assert cleaned_auto[0].volume_ratio == [1]
+
 
 def test_hybrid_protocol_prompt_and_deterministic_hygiene():
     from peptide_extractor.agentic.agents import (

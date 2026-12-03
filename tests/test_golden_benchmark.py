@@ -261,7 +261,7 @@ def test_compare_runs_peptideminer_protocol():
         ),
     ]
 
-    report = compare_runs_peptideminer(manual, llm)
+    report = compare_runs_peptideminer(manual, llm, apply_assumptions=False)
     assert report.covered_pmids == 1
     assert report.manual_rows_on_covered_pmids == 3
     assert report.llm_rows_evaluated == 2
@@ -546,15 +546,75 @@ def test_compare_runs_and_peptideminer_with_synthetic_sampling():
     assert rep_syn.none_condition_recall == 1.0
     assert rep_syn.matched_condition_pairs == 4
 
-    pm_raw = compare_runs_peptideminer(manual, llm, synthetic_sampling=False)
-    pm_syn = compare_runs_peptideminer(manual, llm, synthetic_sampling=True)
-    assert pm_raw.llm_rows_evaluated == 1
-    assert pm_syn.llm_rows_evaluated == 5
-    # Defaults filled Free termini & pH=7.0 & T=25.0, boosting categorical accuracy
-    assert (
-        pm_syn.average_categorical_normalized_accuracy
-        > pm_raw.average_categorical_normalized_accuracy
+    pm_no_assumptions = compare_runs_peptideminer(
+        manual, llm, apply_assumptions=False, synthetic_sampling=False
     )
+    pm_default = compare_runs_peptideminer(manual, llm, synthetic_sampling=False)
+    pm_syn = compare_runs_peptideminer(manual, llm, synthetic_sampling=True)
+    assert pm_default.llm_rows_evaluated == 1
+    assert pm_syn.llm_rows_evaluated == 5
+    # Defaults filled Free termini & pH=7.0 & T=25.0 by default, boosting categorical accuracy
+    assert (
+        pm_default.average_categorical_normalized_accuracy
+        > pm_no_assumptions.average_categorical_normalized_accuracy
+    )
+    assert pm_default.average_categorical_normalized_accuracy == pytest.approx(1.0)
+    assert pm_syn.average_categorical_normalized_accuracy == pytest.approx(1.0)
+
+
+def test_benchmark_applies_default_assumptions_by_default_without_mutating_inputs():
+    manual = [
+        _entry(
+            pmid="28994295",
+            sequence="FF",
+            type="hydrogel",
+            n_terminal="Free",
+            c_terminal="Free",
+            solution="H2O",
+            volume_ratio="1",
+            ph=7.0,
+            temperature=25.0,
+            peptide_concentration=2.0,
+        )
+    ]
+    llm = [
+        _entry(
+            pmid="28994295",
+            extraction_mode=ExtractionMode.LLM,
+            sequence="FF",
+            type="hydrogel",
+            n_terminal=None,
+            c_terminal=None,
+            solution="water",
+            solvent=None,
+            volume_ratio=None,
+            ph=None,
+            temperature=None,
+            peptide_concentration=2.0,
+        )
+    ]
+
+    rep = compare_runs(manual, llm)
+    assert rep.field_stats["ph"].both_nonnull == 1
+    assert rep.field_stats["ph"].normalized_match == 1
+    assert rep.field_stats["temperature"].both_nonnull == 1
+    assert rep.field_stats["temperature"].normalized_match == 1
+    assert rep.field_stats["n_terminal"].normalized_match == 1
+    assert rep.field_stats["c_terminal"].normalized_match == 1
+    assert rep.field_stats["volume_ratio"].normalized_match == 1
+
+    pm = compare_runs_peptideminer(manual, llm)
+    assert pm.numerical_stats["ph"].evaluated == 1
+    assert pm.numerical_stats["ph"].raw_mae == pytest.approx(0.0)
+    assert pm.numerical_stats["temperature"].evaluated == 1
+    assert pm.numerical_stats["temperature"].raw_mae == pytest.approx(0.0)
+
+    # Original input objects must remain untouched
+    assert llm[0].ph is None
+    assert llm[0].temperature is None
+    assert llm[0].n_terminal is None
+    assert llm[0].c_terminal is None
+    assert llm[0].volume_ratio is None
 
 
 def test_synthetic_sampling_config_disable_flags():

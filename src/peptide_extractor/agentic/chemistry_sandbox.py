@@ -555,9 +555,9 @@ def sanitize_and_validate_entries(
     entries: Sequence[PeptideLLMEntry],
     aliases: Sequence[PeptideAlias] | None = None,
     source_text: str | None = None,
-    default_room_temperature: bool = False,
-    estimate_solvent_ph: bool = False,
-    strict_terminal_and_conjugate_hygiene: bool = False,
+    default_room_temperature: bool = True,
+    estimate_solvent_ph: bool = True,
+    strict_terminal_and_conjugate_hygiene: bool = True,
 ) -> tuple[list[PeptideLLMEntry], DeterministicValidationReport]:
     """Run deterministic chemistry normalization, alias resolution, validation, and dedup."""
     alias_lookup: dict[str, PeptideAlias] = {}
