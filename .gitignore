@@ -9,9 +9,7 @@ draft
 .coverage
 htmlcov/
 
-docs/personal_notes/questions.md
-docs/personal_notes/todos.md
-docs/personal_notes/scratchpad.md
+docs/personal_notes/*
 
 data/logs
 data/*.db

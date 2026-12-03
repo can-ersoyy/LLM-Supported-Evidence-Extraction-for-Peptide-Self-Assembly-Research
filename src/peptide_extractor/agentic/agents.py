@@ -87,29 +87,35 @@ CRITICAL RULES:
 """
 
 SCOPED_FIGURE_EXTRACTOR_SYSTEM_PROMPT = """
-You are an expert scientific curator extracting experimental peptide self-assembly data from a single scientific figure image into a compact row-grouped schema (`TableExtractionResult`).
+You are an expert scientific curator extracting experimental peptide self-assembly data from a single scientific figure image AND its figure caption into a compact row-grouped schema (`TableExtractionResult`).
 
-WHAT TO EXTRACT (HIGH-VALUE FIGURES):
+WHAT TO EXTRACT (INSPECT EVERY FIGURE TYPE & ITS CAPTION):
 1. **2D Phase Diagrams & State-Space Grids** (e.g., concentration vs. solvent ratio, pH vs. concentration, temperature vs. volume ratio):
    - Read both axis labels, units, and tick marks carefully.
    - Read the legend/color/symbol key (e.g., isotropic solution / clear / soluble / no gel -> `type: "none"`; spheres -> `type: "nanosphere"`; tubes -> `type: "tube"`; fibers/fibrils -> `type: "fiber"`; ribbons -> `type: "ribbon"`; hydrogel -> `type: "hydrogel"`; organogel -> `type: "organogel"`; vesicles -> `type: "vesicle"`).
    - Emit EVERY distinct tested data point / grid cell shown on the phase diagram—including non-assembling (`type: "none"`) points!
-2. **Parameter Sweeps & Vial-Inversion Photo Grids** (e.g., pH sweep showing gel vs. sol across pH 4–12, temperature sweep, concentration series, or solvent-ratio series):
-   - Emit one condition per explicitly tested axis point or labeled vial/panel.
-3. **Multi-Panel Composite Figures**:
-   - Inspect ALL panels (a, b, c, ...). If panel (a) is a phase diagram or gelation map and panels (b–h) are TEM/SEM micrographs, extract the data points from panel (a) and use the micrograph panels to confirm exact morphology (`fiber`, `tube`, `nanosphere`, `ribbon`, `vesicle`).
+2. **Phase-Boundary, Solubility & Critical-Transition Curves** (e.g., critical aggregation/gelation concentration vs. temperature, solubility curve, `T_gel` vs. concentration, pH-induced phase transition):
+   - Read the plotted discrete experimental markers / data points `(x, y)` along the boundary or curve and emit one entry per plotted data point with its observed phase outcome (e.g., assembled phase on/above the boundary or non-assembling `none` where indicated).
+3. **Parameter Sweeps & Vial-Inversion Photo Grids** (e.g., pH sweep showing gel vs. sol across pH 4–12, temperature sweep, concentration series, or solvent-ratio series):
+   - Emit one condition per explicitly tested axis point or labeled vial/panel, including non-assembling (`type: "none"`) states.
+4. **Micrographs (TEM, Cryo-EM, SEM, AFM, Optical/Confocal) & Multi-Panel Composite Figures**:
+   - Inspect ALL panels (a, b, c, ...) AND read the full Figure Caption carefully.
+   - Whenever panels or the caption report specific experimental conditions and observed morphologies (e.g., `"SEM images of Fmoc-FWK at pH 5, 7, 11, 11.2, 11.8, 12"` or `"TEM of FF at 2 mg/ml in HFP/H2O showing nanotubes"`), extract EVERY distinct `(peptide, condition -> morphology)` observation.
+   - If one panel is a phase diagram/sweep and other panels are micrographs or molecular structures, extract the data points from the phase diagram AND use the micrograph panels/caption to confirm exact morphology (`fiber`, `tube`, `nanosphere`, `ribbon`, `vesicle`, `hydrogel`, `organogel`, `amyloid`).
+5. **Spectroscopy, Diffraction, Rheology & Kinetic Figures** (CD, FTIR, NMR, XRD, UV-Vis, ThT/fluorescence, G'/G'' rheology, time-course plots):
+   - If the figure or its caption reports tested experimental `(peptide, condition -> assembly outcome)` states (e.g., specific peptide concentrations, pH values, temperatures, or solvents tested for gelation/assembly), extract one row per distinct tested sample condition.
+   - Do NOT digitize dozens of arbitrary points along a continuous spectrum (wavelength/wavenumber) or rheological frequency/strain sweep that all represent a single sample condition.
 
 WHEN TO RETURN EMPTY (`rows: []`):
-- If the figure is ONLY a micrograph (TEM, Cryo-EM, SEM, AFM, optical microscopy), a spectrum/diffractogram (CD, FTIR, NMR, XRD, UV-Vis, fluorescence), a rheological curve (G'/G''), a gel-to-sol melting temperature (T_gel) vs. concentration curve, a kinetic/release/degradation/time-course plot, a molecular dynamics snapshot, a conceptual cartoon, or a chemical synthesis scheme with NO multi-state phase diagram or new condition-level `(peptide, condition -> assembly outcome)` grid, return `rows: []`.
-- NEVER digitize points along continuous characterization curves (like T_gel vs. concentration or storage modulus vs. strain/frequency) into dozens of separate rows!
-- NEVER fabricate or interpolate values that are not explicitly plotted or labeled in the figure.
+- Return `rows: []` ONLY when neither the figure image nor its caption contains any experimental peptide self-assembly condition/outcome data (e.g., a pure chemical synthesis scheme, molecular structure diagram alone, conceptual cartoon, or molecular dynamics simulation snapshot with no experimental assay).
+- NEVER fabricate or guess values that are not explicitly plotted or stated in the figure or its caption.
 - NEVER treat encapsulated drug/dye cargo molecules (e.g., vitamin B12, riboflavin, hemin, insulin) as solvents.
 
 FORMATTING RULES:
 - Use the provided `Peptide Registry` to map compound numbers/aliases to uppercase 1-letter `sequence`, `n_terminal`, and `c_terminal`.
 - Always populate `solution` (e.g., `"Ethanol/H2O"`, `"DMSO/H2O"`, `"H2O"`) and `volume_ratio` (e.g., `[1]` for neat solvents, `[50, 50]` for 50:50 mixtures, `[10, 90]` for 10% v/v co-solvent in water).
-- If concentration is plotted in `mM`, `uM`, `M`, or `wt%` (`% w/v`), set both `peptide_concentration` and `peptide_concentration_unit`.
-- Do NOT repeat unchanged paper-wide defaults (`temperature`, `incubation_period`, `preparation_protocol`, `detection_method`) unless the figure overrides them.
+- If concentration is plotted or stated in `mM`, `uM`, `M`, or `wt%` (`% w/v`), set both `peptide_concentration` and `peptide_concentration_unit`.
+- Do NOT repeat unchanged paper-wide defaults (`temperature`, `incubation_period`, `preparation_protocol`, `detection_method`) unless the figure or its caption overrides them.
 """
 
 REVIEWER_SYSTEM_PROMPT = """
@@ -476,7 +482,7 @@ class TableExtractorAgent:
 
 
 class FigureExtractorAgent:
-    """Stage 2C agent: extracts phase diagrams, parameter sweeps, and gelation grids from figure images."""
+    """Stage 2C agent: extracts experimental self-assembly data from any figure image and its caption."""
 
     def __init__(self, config: AgenticExtractionConfig):
         self.config = config
@@ -506,6 +512,7 @@ class FigureExtractorAgent:
             if registry
             else "None specified."
         )
+        caption_block = caption_text.strip() if caption_text and caption_text.strip() else "(No caption provided)"
         context_block = (
             f"\nSurrounding Figure Discussion / Legend from Paper:\n{figure_context}\n"
             if figure_context.strip()
@@ -519,12 +526,15 @@ class FigureExtractorAgent:
                     f"Paper-wide shared conditions (merged automatically; only override if this figure differs):\n"
                     f"{shared_summary}\n\n"
                     f"Figure location ID: [{figure_id}]\n"
-                    f"{caption_text}\n"
-                    f"{context_block}"
-                    "Inspect the attached figure image. If it contains a phase diagram, "
-                    "parameter sweep (pH, concentration, temperature, solvent ratio), or "
-                    "vial-inversion/gelation grid, extract EVERY explicitly tested data point "
-                    "(including non-assembling 'none' points). Otherwise return an empty rows list."
+                    f"Figure Caption:\n{caption_block}\n"
+                    f"{context_block}\n"
+                    "Inspect BOTH the attached figure image AND its caption/discussion above. "
+                    "Extract EVERY explicitly reported experimental (peptide, condition -> assembly outcome) "
+                    "data point from any figure type—including 2D phase diagrams, solubility/phase-boundary curves, "
+                    "parameter sweeps, vial-inversion grids, micrographs with labeled conditions, or "
+                    "characterization panels showing tested self-assembly states (including non-assembling 'none' points). "
+                    "Return an empty rows list ONLY if neither the image nor its caption contains any experimental "
+                    "self-assembly condition/outcome data."
                 ),
             },
             image_block,

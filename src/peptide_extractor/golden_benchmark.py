@@ -13,6 +13,10 @@ from typing import Any, Literal, Mapping, Optional, Sequence
 
 from sqlmodel import Session, select
 
+from peptide_extractor.agentic.chemistry_sandbox import (
+    _is_single_neat_solvent,
+    estimate_ph_from_solution,
+)
 from peptide_extractor.db import (
     AuditType,
     DisagreementVerdict,
@@ -589,12 +593,196 @@ def _values_match_normalized(
     return exact, exact
 
 
+@dataclass
+class SyntheticSamplingConfig:
+    """Configuration for PeptideMiner-style synthetic entry sampling (Yang et al., Methods p. 9).
+
+    Mirrors the two synthetic data-expansion rules used when constructing PeptideMiner's
+    ground-truth dataset:
+    1. Uniform range sampling (``range_sample_points=6`` points across ``[low, high]``).
+    2. Critical phase-transition bracketing (``1.1x/1.2x`` assembled, ``0.8x/0.9x`` ``none``).
+    Optionally also applies PeptideMiner standardization defaults (room temperature 25 °C,
+    solvent-estimated pH, ``"Free"`` termini, and ``"1"`` neat volume ratio).
+    """
+
+    enable_range_sampling: bool = True
+    range_sample_points: int = 6
+    range_fields: tuple[str, ...] = ("ph", "temperature", "peptide_concentration")
+    enable_critical_bracketing: bool = True
+    above_factors: tuple[float, ...] = (1.1, 1.2)
+    below_factors: tuple[float, ...] = (0.8, 0.9)
+    bracket_field: str = "peptide_concentration"
+    bracket_mode: Literal["min_per_group", "all_assembling"] = "min_per_group"
+    apply_peptideminer_defaults: bool = True
+    deduplicate: bool = True
+
+
+def _round_opt(val: Optional[float], digits: int = 4) -> Optional[float]:
+    return round(float(val), digits) if val is not None else None
+
+
+def _synthetic_dedup_key(entry: PeptideEntry) -> tuple[Any, ...]:
+    return (
+        entry.pmid,
+        entry.sequence.strip().upper(),
+        normalize_phase(entry.type),
+        normalize_n_terminal(entry.n_terminal),
+        normalize_c_terminal(entry.c_terminal),
+        frozenset(extract_solvent_tokens(entry.solution, entry.solvent)),
+        normalize_volume_ratio(entry.volume_ratio),
+        _round_opt(entry.ph, 2),
+        _round_opt(entry.temperature, 2),
+        _round_opt(entry.peptide_concentration, 4),
+    )
+
+
+def expand_entries_peptideminer_synthetic(
+    entries: Sequence[PeptideEntry],
+    config: Optional[SyntheticSamplingConfig] = None,
+) -> list[PeptideEntry]:
+    """Synthetically expand extracted PeptideEntry rows using PeptideMiner sampling rules.
+
+    Operates strictly on in-memory clones without mutating input objects or DB rows.
+    """
+    cfg = config if config is not None else SyntheticSamplingConfig()
+    base_entries = [_clone_peptide_entry(e) for e in entries]
+
+    if cfg.apply_peptideminer_defaults:
+        for e in base_entries:
+            if e.temperature is None:
+                e.temperature = 25.0
+            if e.ph is None:
+                est_ph = estimate_ph_from_solution(e.solution, e.solvent)
+                if est_ph is not None:
+                    e.ph = est_ph
+            if not _is_nonnull(e.n_terminal):
+                e.n_terminal = "Free"
+            if not _is_nonnull(e.c_terminal):
+                e.c_terminal = "Free"
+            if (
+                not _is_nonnull(e.volume_ratio)
+                and e.solution
+                and _is_single_neat_solvent(e.solution)
+            ):
+                e.volume_ratio = "1"
+
+    result: list[PeptideEntry] = list(base_entries)
+    seen_keys: set[tuple[Any, ...]] = {_synthetic_dedup_key(e) for e in base_entries}
+
+    def _maybe_append(candidate: PeptideEntry) -> None:
+        if cfg.deduplicate:
+            key = _synthetic_dedup_key(candidate)
+            if key in seen_keys:
+                return
+            seen_keys.add(key)
+        result.append(candidate)
+
+    # 1. Uniform range sampling (default: 6 points inclusive of endpoints)
+    if cfg.enable_range_sampling and cfg.range_sample_points >= 2:
+        n_pts = cfg.range_sample_points
+        for field_name in cfg.range_fields:
+            groups: dict[tuple[Any, ...], list[PeptideEntry]] = defaultdict(list)
+            for e in base_entries:
+                val = getattr(e, field_name, None)
+                if val is None:
+                    continue
+                other_vals = tuple(
+                    _round_opt(getattr(e, other, None), 3)
+                    for other in cfg.range_fields
+                    if other != field_name
+                )
+                gkey = (
+                    e.pmid,
+                    e.sequence.strip().upper(),
+                    normalize_phase(e.type),
+                    normalize_n_terminal(e.n_terminal),
+                    normalize_c_terminal(e.c_terminal),
+                    frozenset(extract_solvent_tokens(e.solution, e.solvent)),
+                    normalize_volume_ratio(e.volume_ratio),
+                    other_vals,
+                )
+                groups[gkey].append(e)
+
+            for group in groups.values():
+                vals = sorted({float(getattr(e, field_name)) for e in group})
+                if len(vals) < 2 or vals[-1] <= vals[0]:
+                    continue
+                low, high = vals[0], vals[-1]
+                template = group[0]
+                for i in range(n_pts):
+                    sampled = round(low + i * (high - low) / (n_pts - 1), 4)
+                    clone = _clone_peptide_entry(template)
+                    clone.id = None
+                    setattr(clone, field_name, sampled)
+                    _maybe_append(clone)
+
+    # 2. Critical phase-transition bracketing (1.1x/1.2x assembled, 0.8x/0.9x none)
+    if cfg.enable_critical_bracketing:
+        assembling_with_val = [
+            e
+            for e in base_entries
+            if _is_nonnull(e.type)
+            and normalize_phase(e.type) != "none"
+            and getattr(e, cfg.bracket_field, None) is not None
+            and float(getattr(e, cfg.bracket_field)) > 0
+        ]
+
+        if cfg.bracket_mode == "min_per_group":
+            asm_groups: dict[tuple[Any, ...], list[PeptideEntry]] = defaultdict(list)
+            for e in assembling_with_val:
+                other_num = tuple(
+                    _round_opt(getattr(e, f, None), 2)
+                    for f in ("ph", "temperature", "peptide_concentration")
+                    if f != cfg.bracket_field
+                )
+                gkey = (
+                    e.pmid,
+                    e.sequence.strip().upper(),
+                    normalize_phase(e.type),
+                    normalize_n_terminal(e.n_terminal),
+                    normalize_c_terminal(e.c_terminal),
+                    frozenset(extract_solvent_tokens(e.solution, e.solvent)),
+                    normalize_volume_ratio(e.volume_ratio),
+                    other_num,
+                )
+                asm_groups[gkey].append(e)
+            anchors = [
+                min(grp, key=lambda e: float(getattr(e, cfg.bracket_field)))
+                for grp in asm_groups.values()
+            ]
+        else:
+            anchors = assembling_with_val
+
+        for anchor in anchors:
+            base_val = float(getattr(anchor, cfg.bracket_field))
+            for factor in cfg.above_factors:
+                clone = _clone_peptide_entry(anchor)
+                clone.id = None
+                setattr(clone, cfg.bracket_field, round(base_val * factor, 4))
+                _maybe_append(clone)
+            for factor in cfg.below_factors:
+                clone = _clone_peptide_entry(anchor)
+                clone.id = None
+                clone.type = "none"
+                setattr(clone, cfg.bracket_field, round(base_val * factor, 4))
+                _maybe_append(clone)
+
+    return result
+
+
 def compare_runs(
     manual_entries: Sequence[PeptideEntry],
     llm_entries: Sequence[PeptideEntry],
     min_similarity: float = 0.1,
+    *,
+    synthetic_sampling: bool = False,
+    synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> GoldenBenchmarkReport:
     """Compare LLM-extracted entries against golden-dataset manual entries."""
+    if synthetic_sampling:
+        llm_entries = expand_entries_peptideminer_synthetic(
+            llm_entries, config=synthetic_config
+        )
     manual_pmids = {e.pmid for e in manual_entries}
     llm_pmids = {e.pmid for e in llm_entries}
     covered_pmids = manual_pmids & llm_pmids
@@ -723,6 +911,9 @@ def benchmark_run_against_golden(
     pmids: Optional[Sequence[str]] = None,
     session: Optional[Session] = None,
     min_similarity: float = 0.1,
+    *,
+    synthetic_sampling: bool = False,
+    synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> GoldenBenchmarkReport:
     """Load manual and LLM PeptideEntry rows from the DB and compute GoldenBenchmarkReport."""
 
@@ -741,7 +932,13 @@ def benchmark_run_against_golden(
             l_stmt = l_stmt.where(PeptideEntry.pmid.in_(pmid_list))  # type: ignore[union-attr]
         manual = s.exec(m_stmt).all()
         llm = s.exec(l_stmt).all()
-        return compare_runs(manual, llm, min_similarity=min_similarity)
+        return compare_runs(
+            manual,
+            llm,
+            min_similarity=min_similarity,
+            synthetic_sampling=synthetic_sampling,
+            synthetic_config=synthetic_config,
+        )
 
     if session is not None:
         return _run(session)
@@ -858,8 +1055,18 @@ def compare_runs_per_pmid(
     pm_manual_entries: Optional[Sequence[PeptideEntry]] = None,
     pm_llm_entries: Optional[Sequence[PeptideEntry]] = None,
     min_similarity: float = 0.1,
+    synthetic_sampling: bool = False,
+    synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> list[PmidDiagnostic]:
     """Compute per-PMID diagnostic metrics sorted by missed assembling rows (descending)."""
+    if synthetic_sampling:
+        llm_entries = expand_entries_peptideminer_synthetic(
+            llm_entries, config=synthetic_config
+        )
+        if pm_llm_entries is not None:
+            pm_llm_entries = expand_entries_peptideminer_synthetic(
+                pm_llm_entries, config=synthetic_config
+            )
     m_by_pmid: dict[str, list[PeptideEntry]] = defaultdict(list)
     for e in manual_entries:
         m_by_pmid[e.pmid].append(e)
@@ -1064,6 +1271,8 @@ def diagnose_run_per_pmid(
     min_confidence: float = 0.8,
     prefer_human_verdict: bool = True,
     uncurated_llm_handling: Literal["exclude_from_fp", "promote_to_ground_truth"] = "exclude_from_fp",
+    synthetic_sampling: bool = False,
+    synthetic_config: Optional[SyntheticSamplingConfig] = None,
     export_csv_path: Optional[str | Path] = None,
     session: Optional[Session] = None,
 ) -> tuple[list[PmidDiagnostic], str]:
@@ -1119,6 +1328,8 @@ def diagnose_run_per_pmid(
             llm,
             pm_manual_entries=pm_manual,
             pm_llm_entries=pm_llm,
+            synthetic_sampling=synthetic_sampling,
+            synthetic_config=synthetic_config,
         )
         if export_csv_path is not None:
             export_per_pmid_diagnostics_csv(diags, export_csv_path)
@@ -1453,8 +1664,15 @@ def compare_runs_peptideminer(
     manual_entries: Sequence[PeptideEntry],
     llm_entries: Sequence[PeptideEntry],
     numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
+    *,
+    synthetic_sampling: bool = False,
+    synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> PeptideMinerBenchmarkReport:
     """Evaluate LLM extractions against manual entries using the PeptideMiner paper protocol."""
+    if synthetic_sampling:
+        llm_entries = expand_entries_peptideminer_synthetic(
+            llm_entries, config=synthetic_config
+        )
     bounds = (
         dict(numerical_bounds)
         if numerical_bounds is not None
@@ -1559,6 +1777,9 @@ def benchmark_run_peptideminer(
     pmids: Optional[Sequence[str]] = PEPTIDEMINER_TEST_PMIDS,
     session: Optional[Session] = None,
     numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
+    *,
+    synthetic_sampling: bool = False,
+    synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> PeptideMinerBenchmarkReport:
     """Load manual and LLM rows from DB and evaluate using the PeptideMiner paper protocol."""
 
@@ -1578,7 +1799,11 @@ def benchmark_run_peptideminer(
         manual = s.exec(m_stmt).all()
         llm = s.exec(l_stmt).all()
         return compare_runs_peptideminer(
-            manual, llm, numerical_bounds=numerical_bounds
+            manual,
+            llm,
+            numerical_bounds=numerical_bounds,
+            synthetic_sampling=synthetic_sampling,
+            synthetic_config=synthetic_config,
         )
 
     if session is not None:
@@ -1703,6 +1928,9 @@ def benchmark_run_peptideminer_vs_paper(
     llm_label: Optional[str] = None,
     session: Optional[Session] = None,
     numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
+    *,
+    synthetic_sampling: bool = False,
+    synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> tuple[dict[str, PeptideMinerBenchmarkReport], str]:
     """Compare an LLM run against both PeptideMiner paper baselines on the same manual set."""
 
@@ -1740,7 +1968,11 @@ def benchmark_run_peptideminer_vs_paper(
             )
 
         reports[label] = compare_runs_peptideminer(
-            manual, llm, numerical_bounds=numerical_bounds
+            manual,
+            llm,
+            numerical_bounds=numerical_bounds,
+            synthetic_sampling=synthetic_sampling,
+            synthetic_config=synthetic_config,
         )
         return reports, format_peptideminer_comparison(reports)
 
@@ -2162,6 +2394,8 @@ def compute_audit_adjusted_benchmark(
     include_peptideminer_protocol: bool = True,
     min_similarity: float = 0.1,
     numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
+    synthetic_sampling: bool = False,
+    synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> AuditAdjustedBenchmarkReport:
     """Compute raw vs audit-adjusted Golden & PeptideMiner benchmarks without mutating DB rows.
 
@@ -2189,23 +2423,41 @@ def compute_audit_adjusted_benchmark(
         )
     )
 
-    raw_golden = compare_runs(manual_entries, llm_entries, min_similarity=min_similarity)
+    raw_golden = compare_runs(
+        manual_entries,
+        llm_entries,
+        min_similarity=min_similarity,
+        synthetic_sampling=synthetic_sampling,
+        synthetic_config=synthetic_config,
+    )
     raw_peptideminer = (
         compare_runs_peptideminer(
-            manual_entries, llm_entries, numerical_bounds=numerical_bounds
+            manual_entries,
+            llm_entries,
+            numerical_bounds=numerical_bounds,
+            synthetic_sampling=synthetic_sampling,
+            synthetic_config=synthetic_config,
         )
         if include_peptideminer_protocol
         else None
     )
 
     adjusted_golden = compare_runs(
-        adj_manual_for_golden, adj_llm, min_similarity=min_similarity
+        adj_manual_for_golden,
+        adj_llm,
+        min_similarity=min_similarity,
+        synthetic_sampling=synthetic_sampling,
+        synthetic_config=synthetic_config,
     )
 
     adjusted_peptideminer: Optional[PeptideMinerBenchmarkReport] = None
     if include_peptideminer_protocol:
         adjusted_peptideminer = compare_runs_peptideminer(
-            adj_manual_for_pm, adj_llm_all, numerical_bounds=numerical_bounds
+            adj_manual_for_pm,
+            adj_llm_all,
+            numerical_bounds=numerical_bounds,
+            synthetic_sampling=synthetic_sampling,
+            synthetic_config=synthetic_config,
         )
 
     return AuditAdjustedBenchmarkReport(
@@ -2229,6 +2481,8 @@ def benchmark_run_with_audit(
     include_peptideminer_protocol: bool = True,
     min_similarity: float = 0.1,
     numerical_bounds: Optional[Mapping[str, tuple[float, float]]] = None,
+    synthetic_sampling: bool = False,
+    synthetic_config: Optional[SyntheticSamplingConfig] = None,
     session: Optional[Session] = None,
 ) -> AuditAdjustedBenchmarkReport:
     """Load PeptideEntry & GoldenDisagreementAudit rows from DB and compute AuditAdjustedBenchmarkReport."""
@@ -2279,6 +2533,8 @@ def benchmark_run_with_audit(
             include_peptideminer_protocol=include_peptideminer_protocol,
             min_similarity=min_similarity,
             numerical_bounds=numerical_bounds,
+            synthetic_sampling=synthetic_sampling,
+            synthetic_config=synthetic_config,
         )
 
     if session is not None:

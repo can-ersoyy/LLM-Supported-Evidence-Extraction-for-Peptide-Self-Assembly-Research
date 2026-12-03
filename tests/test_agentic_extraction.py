@@ -1252,3 +1252,62 @@ def test_expanded_mw_residues_and_caps():
     assert abs(mw_palm - (estimate_peptide_mw("FF") + 238.4088 + 222.4130)) < 0.01
     assert normalize_terminal_cap("2-naphthaleneacetic acid", is_n_term=True) == "Nap"
     assert normalize_terminal_cap("naphthalene", is_n_term=True) == "Nap"
+
+
+def test_split_blocks_preserves_multiline_figure_caption():
+    from peptide_extractor.extraction import _split_blocks_for_visual_extraction
+
+    multiline_caption = (
+        "[sec-0/fig-0] Figure 1 | Morphological characterization of Boc-FF self-assembly.\n"
+        "(a) Phase diagram based on experiments using 96-well plates in which an isotropic\n"
+        "solution forms first spheres (yellow) and then tubes (red) as water/ethanol ratios\n"
+        "and Boc-FF concentration are varied.\n"
+        "(b) Schematic depiction of the phase transition.\n"
+        "(c) Schematic molecular structure of Boc-FF.\n"
+        "(d-f) Micrographs collected at 2, 40 and 60 min in 10% ethanol/water.\n"
+        "\t>>> [FIGURE IMAGE ATTACHED: sec-0/fig-0] <<<\n"
+    )
+    img_block = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}}
+    blocks = [{"type": "text", "text": multiline_caption}, img_block]
+
+    _, tables, figures = _split_blocks_for_visual_extraction(blocks)
+    assert len(tables) == 0
+    assert len(figures) == 1
+    fid, caption, img = figures[0]
+    assert fid == "sec-0/fig-0"
+    assert img == img_block
+    assert "Phase diagram based on experiments using 96-well plates" in caption
+    assert "(d-f) Micrographs collected at 2, 40 and 60 min" in caption
+
+
+def test_figure_extractor_agent_includes_labeled_caption_and_all_figure_guidance():
+    from peptide_extractor.agentic.agents import FigureExtractorAgent
+
+    cfg = AgenticExtractionConfig(provider="google_genai", model_name="gemini-3.5-flash-lite")
+    with patch("peptide_extractor.agentic.agents.LLMController") as mock_ctrl_cls:
+        mock_ctrl = MagicMock()
+        mock_ctrl.extract_peptides.return_value = TableExtractionResult(rows=[])
+        mock_ctrl_cls.return_value = mock_ctrl
+
+        agent = FigureExtractorAgent(cfg)
+        img_block = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAA"}}
+        agent.run(
+            figure_id="sec-0/fig-0",
+            caption_text="Figure 1 | SEM images of Fmoc-FWK at pH 5, 7, 11, 11.2, 11.8, and 12.",
+            image_block=img_block,
+            figure_context="Hydrogels formed from pH 5 to 12.",
+        )
+
+    # Verify system prompt covers all experimental figure types (curves, micrographs, phase diagrams)
+    sys_prompt = mock_ctrl_cls.call_args.kwargs["system_prompt"]
+    assert "Phase-Boundary, Solubility & Critical-Transition Curves" in sys_prompt
+    assert "Micrographs" in sys_prompt
+
+    # Verify user payload clearly labels Figure Caption and includes full caption text
+    passed_blocks = mock_ctrl.extract_peptides.call_args.args[0]
+    prompt_text = passed_blocks[0]["text"]
+    assert "Figure location ID: [sec-0/fig-0]" in prompt_text
+    assert "Figure Caption:\nFigure 1 | SEM images of Fmoc-FWK at pH 5, 7, 11, 11.2, 11.8, and 12." in prompt_text
+    assert "Surrounding Figure Discussion / Legend from Paper:\nHydrogels formed from pH 5 to 12." in prompt_text
+    assert passed_blocks[1] == img_block
+

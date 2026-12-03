@@ -222,11 +222,22 @@ def _split_blocks_for_visual_extraction(
                 kind_label = m.group(1).strip()
                 vid = m.group(2).strip()
                 kind = "figure" if _is_figure_kind(kind_label, vid) else "table"
-                # Capture the caption/footnotes lines right above the marker
+                # Capture the full caption/footnotes block starting at the [vid] anchor line
                 lines = text[: m.start()].splitlines()
-                caption_lines = [
-                    ln.strip() for ln in lines[-4:] if vid in ln or "Footnotes:" in ln
-                ]
+                anchor_idx: Optional[int] = None
+                search_start = max(0, len(lines) - 30)
+                for i in range(len(lines) - 1, search_start - 1, -1):
+                    if f"[{vid}]" in lines[i] or vid in lines[i]:
+                        anchor_idx = i
+                        break
+                if anchor_idx is not None:
+                    caption_lines = [ln.strip() for ln in lines[anchor_idx:] if ln.strip()]
+                else:
+                    caption_lines = [
+                        ln.strip()
+                        for ln in lines[-4:]
+                        if ln.strip() and (vid in ln or "Footnotes:" in ln)
+                    ]
                 caption = "\n".join(caption_lines) if caption_lines else f"[{vid}]"
                 pending_meta[vid] = (kind, caption)
         elif btype == "image_url":

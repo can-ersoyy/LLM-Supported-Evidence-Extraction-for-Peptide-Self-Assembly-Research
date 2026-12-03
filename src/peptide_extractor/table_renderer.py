@@ -262,6 +262,7 @@ def _expand_caption_only_figure_rect(
     page_rect: Any,
     padding: float,
     min_graphic_height: float = 90.0,
+    top_padding: float = 20.0,
 ) -> tuple[float, float, float, float]:
     """Expand a caption-only GROBID figure box to include the graphic rendered above it.
 
@@ -308,7 +309,10 @@ def _expand_caption_only_figure_rect(
 
     if candidate_rects:
         new_x0 = max(page_rect.x0, min(x0, *(r[0] for r in candidate_rects)) - padding)
-        new_y0 = max(page_rect.y0, min(y0, *(r[1] for r in candidate_rects)) - padding)
+        new_y0 = max(
+            page_rect.y0,
+            min(y0, *(r[1] for r in candidate_rects)) - padding - top_padding,
+        )
         new_x1 = min(page_rect.x1, max(x1, *(r[2] for r in candidate_rects)) + padding)
         new_y1 = min(page_rect.y1, max(y1, *(r[3] for r in candidate_rects)) + padding)
         return new_x0, new_y0, new_x1, new_y1
@@ -343,8 +347,9 @@ def _locate_caption_boxes_in_pdf(
 def crop_figures_from_pdf(
     root_node: RootNode,
     pdf_input: bytes | str | Path,
-    dpi: int = 200,
+    dpi: int = 300,
     padding: float = 8.0,
+    top_padding: float = 20.0,
 ) -> int:
     """Crop original figure/image regions directly from a PDF using GROBID coords (with caption fallback).
 
@@ -393,7 +398,7 @@ def crop_figures_from_pdf(
                 x1 = min(page_rect.x1, max(r[2] for r in rects) + padding)
                 y1 = min(page_rect.y1, max(r[3] for r in rects) + padding)
                 x0, y0, x1, y1 = _expand_caption_only_figure_rect(
-                    page, x0, y0, x1, y1, page_rect, padding
+                    page, x0, y0, x1, y1, page_rect, padding, top_padding=top_padding
                 )
                 if x1 <= x0 or y1 <= y0:
                     continue

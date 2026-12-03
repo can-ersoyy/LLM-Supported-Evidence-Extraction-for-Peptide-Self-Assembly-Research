@@ -4,8 +4,10 @@ from peptide_extractor.db import ExtractionMode, PeptideEntry
 from peptide_extractor.golden_benchmark import (
     PEPTIDEMINER_NUMERICAL_BOUNDS,
     PEPTIDEMINER_TEST_PMIDS,
+    SyntheticSamplingConfig,
     compare_runs,
     compare_runs_peptideminer,
+    expand_entries_peptideminer_synthetic,
     extract_detection_tokens,
     extract_solvent_tokens,
     format_peptideminer_comparison,
@@ -404,4 +406,178 @@ def test_extended_peptideminer_normalizers():
     assert extract_solvent_tokens("TFE/H2O") == {"tfe", "h2o"}
     assert extract_solvent_tokens("2-propanol") == {"isopropanol"}
     assert extract_solvent_tokens("EtOAc") == {"ethyl acetate"}
+
+
+def test_expand_entries_peptideminer_synthetic_range_and_bracketing():
+    # Two endpoints spanning pH 3.0 -> 4.0 at conc=8.0 mg/ml should:
+    # 1) Uniformly sample 6 pH points: 3.0, 3.2, 3.4, 3.6, 3.8, 4.0 (4 new points)
+    # 2) Bracket each anchor concentration (8.0) with 1.1x/1.2x (hydrogel) and 0.8x/0.9x (none)
+    # 3) Apply defaults (temperature=25.0, n_terminal/c_terminal='Free', volume_ratio='1')
+    raw_entries = [
+        _entry(
+            id=101,
+            pmid="22129632",
+            extraction_mode=ExtractionMode.LLM,
+            sequence="FF",
+            type="hydrogel",
+            solution="H2O",
+            ph=3.0,
+            peptide_concentration=8.0,
+        ),
+        _entry(
+            id=102,
+            pmid="22129632",
+            extraction_mode=ExtractionMode.LLM,
+            sequence="FF",
+            type="hydrogel",
+            solution="H2O",
+            ph=4.0,
+            peptide_concentration=8.0,
+        ),
+    ]
+
+    expanded = expand_entries_peptideminer_synthetic(raw_entries)
+
+    # Original entries must not be mutated
+    assert raw_entries[0].temperature is None
+    assert raw_entries[0].n_terminal is None
+
+    # Defaults applied on clones
+    assert all(e.temperature == 25.0 for e in expanded)
+    assert all(e.n_terminal == "Free" for e in expanded)
+    assert all(e.c_terminal == "Free" for e in expanded)
+    assert all(e.volume_ratio == "1" for e in expanded)
+
+    # Uniform 6-point pH grid present at conc=8.0
+    phs_at_base_conc = sorted(
+        {
+            e.ph
+            for e in expanded
+            if e.type == "hydrogel" and e.peptide_concentration == 8.0
+        }
+    )
+    assert phs_at_base_conc == [3.0, 3.2, 3.4, 3.6, 3.8, 4.0]
+
+    # Critical bracketing around conc=8.0: 8.8 & 9.6 (hydrogel), 6.4 & 7.2 (none)
+    asm_concs_ph3 = sorted(
+        {e.peptide_concentration for e in expanded if e.type == "hydrogel" and e.ph == 3.0}
+    )
+    none_concs_ph3 = sorted(
+        {e.peptide_concentration for e in expanded if e.type == "none" and e.ph == 3.0}
+    )
+    assert asm_concs_ph3 == [8.0, 8.8, 9.6]
+    assert none_concs_ph3 == [6.4, 7.2]
+
+    # Newly synthesized entries have id=None
+    synth_only = [e for e in expanded if e.id is None]
+    assert len(synth_only) == len(expanded) - 2
+
+
+def test_compare_runs_and_peptideminer_with_synthetic_sampling():
+    # Manual ground truth mirrors PeptideMiner critical-value bracketing around 0.55 mg/ml
+    manual = [
+        _entry(
+            pmid="28994295",
+            sequence="FF",
+            type="tube",
+            n_terminal="Free",
+            c_terminal="Free",
+            solution="H2O",
+            volume_ratio="1",
+            ph=7.0,
+            temperature=25.0,
+            peptide_concentration=0.605,  # 1.1x
+        ),
+        _entry(
+            pmid="28994295",
+            sequence="FF",
+            type="tube",
+            n_terminal="Free",
+            c_terminal="Free",
+            solution="H2O",
+            volume_ratio="1",
+            ph=7.0,
+            temperature=25.0,
+            peptide_concentration=0.66,  # 1.2x
+        ),
+        _entry(
+            pmid="28994295",
+            sequence="FF",
+            type="none",
+            n_terminal="Free",
+            c_terminal="Free",
+            solution="H2O",
+            volume_ratio="1",
+            ph=7.0,
+            temperature=25.0,
+            peptide_concentration=0.495,  # 0.9x
+        ),
+        _entry(
+            pmid="28994295",
+            sequence="FF",
+            type="none",
+            n_terminal="Free",
+            c_terminal="Free",
+            solution="H2O",
+            volume_ratio="1",
+            ph=7.0,
+            temperature=25.0,
+            peptide_concentration=0.44,  # 0.8x
+        ),
+    ]
+    # LLM extracted the single reported critical concentration (0.55 mg/ml)
+    llm = [
+        _entry(
+            pmid="28994295",
+            extraction_mode=ExtractionMode.LLM,
+            sequence="FF",
+            type="tube",
+            solution="H2O",
+            peptide_concentration=0.55,
+        )
+    ]
+
+    rep_raw = compare_runs(manual, llm, synthetic_sampling=False)
+    assert rep_raw.assembling_condition_recall == 0.5
+    assert rep_raw.none_condition_recall == 0.0
+
+    rep_syn = compare_runs(manual, llm, synthetic_sampling=True)
+    assert rep_syn.assembling_condition_recall == 1.0
+    assert rep_syn.none_condition_recall == 1.0
+    assert rep_syn.matched_condition_pairs == 4
+
+    pm_raw = compare_runs_peptideminer(manual, llm, synthetic_sampling=False)
+    pm_syn = compare_runs_peptideminer(manual, llm, synthetic_sampling=True)
+    assert pm_raw.llm_rows_evaluated == 1
+    assert pm_syn.llm_rows_evaluated == 5
+    # Defaults filled Free termini & pH=7.0 & T=25.0, boosting categorical accuracy
+    assert (
+        pm_syn.average_categorical_normalized_accuracy
+        > pm_raw.average_categorical_normalized_accuracy
+    )
+
+
+def test_synthetic_sampling_config_disable_flags():
+    raw = [
+        _entry(
+            pmid="1",
+            extraction_mode=ExtractionMode.LLM,
+            sequence="FF",
+            type="fiber",
+            solution="PBS",
+            peptide_concentration=2.0,
+        )
+    ]
+    cfg = SyntheticSamplingConfig(
+        enable_range_sampling=False,
+        enable_critical_bracketing=False,
+        apply_peptideminer_defaults=True,
+    )
+    expanded = expand_entries_peptideminer_synthetic(raw, config=cfg)
+    assert len(expanded) == 1
+    assert expanded[0].ph == 7.4
+    assert expanded[0].temperature == 25.0
+    assert expanded[0].n_terminal == "Free"
+    assert expanded[0].c_terminal == "Free"
+
 
