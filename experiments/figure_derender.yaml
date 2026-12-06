@@ -1,0 +1,11 @@
+name: figure_derender
+base: baseline_v2
+hypothesis: >
+  Transcribing each figure into a list of points/cells first (incl. uncoloured "no assembly"
+  cells), then extracting from image + transcription, recovers phase-diagram `none` rows
+  (25391268: 0/40 today, although the crop now shows the diagram). Watch figure precision:
+  28589640 already over-extracts.
+notes: Adds one `figure_derender` call per figure (~7 per paper); scout/table/prose stay cached.
+extraction:
+  agentic_config:
+    figure_derender: true

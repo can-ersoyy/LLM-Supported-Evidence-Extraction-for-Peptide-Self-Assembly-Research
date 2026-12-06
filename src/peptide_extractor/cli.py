@@ -335,5 +335,9 @@ def visualize_cmd(model, operations, run_ids, output_dir, file_format, show):
         click.echo(f"[{op.value}] records={res.record_count} -> {res.output_path}")
 
 
+from peptide_extractor.experiments.cli import experiment  # noqa: E402
+
+cli.add_command(experiment)
+
 if __name__ == "__main__":
     cli()

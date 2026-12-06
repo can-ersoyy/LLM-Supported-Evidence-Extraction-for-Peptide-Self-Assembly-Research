@@ -199,7 +199,11 @@ uv run alembic upgrade head
 uv run alembic current
 ```
 
-### 5.3 Golden Dataset Validation
+### 5.3 Extraction Experiments
+
+Evaluate extraction changes with the experiment harness, not ad-hoc scripts: a YAML spec in `experiments/`, then `uv run python -m peptide_extractor.cli experiment run|list|diff|plot`. LLM responses are cached (`data/cache/llm_cache.sqlite`), runs are registered in the `extraction_run` table, and outputs go to `data/experiments/`. See [`docs/project_notes/experiment_harness.md`](docs/project_notes/experiment_harness.md).
+
+### 5.4 Golden Dataset Validation
 
 To verify the integrity of the benchmark data against raw source databases:
 

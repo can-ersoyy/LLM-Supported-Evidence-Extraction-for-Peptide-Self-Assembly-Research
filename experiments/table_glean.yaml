@@ -1,0 +1,9 @@
+name: table_glean
+base: baseline_v2
+hypothesis: >
+  One gleaning pass per table ("add only the rows you missed") stops large screening tables
+  (20460796: ~30 peptides x 10 solvents) from silently dropping whole peptide rows, raising
+  none/assembling recall and reducing run-to-run variance.
+extraction:
+  agentic_config:
+    table_gleaning_rounds: 1

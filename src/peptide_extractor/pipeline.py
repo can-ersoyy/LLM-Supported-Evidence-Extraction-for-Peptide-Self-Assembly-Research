@@ -26,6 +26,7 @@ from peptide_extractor.azure_storage import (
     upload_pdf,
 )
 from peptide_extractor.db import PaperStatus
+from peptide_extractor.experiments.runtime import live_call_count
 from peptide_extractor.db import DatasetSubset
 from peptide_extractor.schemas import RelevanceResult
 from peptide_extractor.evaluation import evaluate_extraction
@@ -721,6 +722,7 @@ def run_peptide_extraction(
         failed_paper_ids = []
 
         for paper in papers_to_extract:
+            live_calls_before = live_call_count()
             try:
                 paper_content = get_paper_content_by_paper_id(
                     paper.id, session, format=resolved_format
@@ -832,7 +834,10 @@ def run_peptide_extraction(
                 if save:
                     session.add_all(db_entries)
                     session.commit()
-                time.sleep(delay_seconds)
+                live_calls = live_call_count()
+                if live_calls is None or live_calls != live_calls_before:
+                    # Rate-limit pause only when this paper actually called the API.
+                    time.sleep(delay_seconds)
             except Exception as e:
                 session.rollback()
                 failed_paper_ids.append(paper.id)
@@ -1358,50 +1363,52 @@ if __name__ == "__main__":
 
     # # 1. Run one new extraction on the 23 PeptideMiner test papers
     # if RUN_NEW_EXTRACTION:
-    #     start_time = time.time()
-    #     fails, new_run_id = run_peptide_extraction(
-    #         provider="google",
-    #         model_name="gemini-3.5-flash-lite",
-    #         delay_seconds=4,
-    #         agentic=True,
-    #         hybrid_protocol=True,
-    #         tables_as_images=True,
-    #         images_as_images=True,
-    #         table_provider="google",
-    #         table_model_name="gemini-3.5-flash-lite",
-    #         max_refinement_rounds=2,
-    #         max_retries=2,
-    #         retry_delay=5.0,
-    #         pmid=PEPTIDEMINER_TEST_PMIDS,
-    #     )
-    #     print(
-    #         f"\nNew extraction finished in {time.time() - start_time:.1f}s | "
-    #         f"run_id={new_run_id} | failed_paper_ids={fails}"
-    #     )
+    start_time = time.time()
+    fails, new_run_id = run_peptide_extraction(
+        provider="google",
+        model_name="gemini-3.5-flash-lite",
+        delay_seconds=4,
+        agentic=True,
+        hybrid_protocol=True,
+        tables_as_images=True,
+        images_as_images=True,
+        table_provider="google",
+        table_model_name="gemini-3.5-flash-lite",
+        max_refinement_rounds=2,
+        max_retries=2,
+        retry_delay=5.0,
+        pmid=[19705843],
+    )
+    print(
+        f"\nNew extraction finished in {time.time() - start_time:.1f}s | "
+        f"run_id={new_run_id} | failed_paper_ids={fails}"
+    )
     #     benchmark_runs[new_run_id] = NEW_RUN_LABEL
     #     target_per_paper_run_id = new_run_id
     #
-    # # 2. Audit (only if missing in DB) & compute Audit-Adjusted benchmarks
-    # adj_reports_exclude: dict[int, AuditAdjustedBenchmarkReport] = {}
-    # for run_id, run_label in benchmark_runs.items():
-    #     print(f"\n=== Audit-Adjusted Benchmark (exclude_from_fp): {run_label} ({run_id}) ===")
-    #     adj_report = run_audit_adjusted_benchmark(
-    #         llm_run_identifier=run_id,
-    #         pmids=PEPTIDEMINER_TEST_PMIDS,
-    #         include_unmatched_manual=True,
-    #         max_retries=2,
-    #         retry_delay=4.0,
-    #         max_concurrency=8,
-    #         uncurated_llm_handling="exclude_from_fp",
-    #     )
-    #     adj_reports_exclude[run_id] = adj_report
-    #     print(adj_report.format_report())
+    # 2. Audit (only if missing in DB) & compute Audit-Adjusted benchmarks
+    
+    #adj_reports_exclude: dict[int, AuditAdjustedBenchmarkReport] = {}
+    #
+    #for run_id, run_label in benchmark_runs.items():
+    #print(f"\n=== Audit-Adjusted Benchmark (exclude_from_fp): {run_label} ({run_id}) ===")
+    adj_report = run_audit_adjusted_benchmark(
+        llm_run_identifier=new_run_id,
+        pmids=[19705843],
+        include_unmatched_manual=True,
+        max_retries=2,
+        retry_delay=4.0,
+        max_concurrency=8,
+        uncurated_llm_handling="exclude_from_fp",
+    )
+    #adj_reports_exclude[run_id] = adj_report
+    print(adj_report.format_report())
 
     from peptide_extractor.golden_benchmark import PEPTIDEMINER_TEST_PMIDS, diagnose_run_per_pmid
 
     _, per_pmid_table = diagnose_run_per_pmid(
-        llm_run_identifier=1796289257,
-        pmids=PEPTIDEMINER_TEST_PMIDS,
+        llm_run_identifier=new_run_id,
+        pmids=[19705843],
         synthetic_sampling=False,
         apply_assumptions=True,
         apply_audit_adjustments=True,

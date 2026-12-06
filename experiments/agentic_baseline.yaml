@@ -1,0 +1,25 @@
+# Current best setup (agentic + hybrid protocol), mirrors the run_peptide_extraction()
+# call in pipeline.py's __main__ as of 06.12.2026. Other specs inherit from it via `base:`.
+name: agentic_baseline
+hypothesis: Reference point for all later experiments (3 repeats to measure run-to-run noise).
+corpus: dev10
+repeats: 3
+
+extraction:
+  provider: google
+  model_name: gemini-3.5-flash-lite
+  delay_seconds: 4
+  agentic: true
+  hybrid_protocol: true
+  tables_as_images: true
+  images_as_images: true
+  table_provider: google
+  table_model_name: gemini-3.5-flash-lite
+  max_refinement_rounds: 2
+  max_retries: 2
+  retry_delay: 5.0
+
+benchmark:
+  apply_assumptions: true
+  synthetic_sampling: false
+  audit: false

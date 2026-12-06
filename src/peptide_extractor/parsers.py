@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import functools
 import logging
+import hashlib
 import os
 import time
 from pathlib import Path
@@ -735,6 +736,37 @@ def pdf_to_tei_xml(
             f"Unknown PDF backend: '{backend}'. Supported: 'grobid'."
         )
 
+    # Inside an experiment run the TEI for an unchanged PDF is reused (GROBID is deterministic
+    # for a fixed version/config); outside experiments this is a plain call.
+    if isinstance(pdf_input, (bytes, str, Path)):
+        from peptide_extractor.experiments.runtime import cached_text
+
+        pdf_bytes = pdf_input if isinstance(pdf_input, bytes) else Path(pdf_input).read_bytes()
+        key_parts = {
+            "pdf_sha256": hashlib.sha256(pdf_bytes).hexdigest(),
+            "grobid_url": grobid_url or os.getenv("GROBID_URL", "http://localhost:8070"),
+            "kwargs": grobid_kwargs,
+        }
+        return cached_text(
+            "grobid_tei",
+            key_parts,
+            lambda: _pdf_to_tei_xml_uncached(
+                pdf_bytes, grobid_url, timeout, retry_timeout, max_retry, **grobid_kwargs
+            ),
+        )
+    return _pdf_to_tei_xml_uncached(
+        pdf_input, grobid_url, timeout, retry_timeout, max_retry, **grobid_kwargs
+    )
+
+
+def _pdf_to_tei_xml_uncached(
+    pdf_input: bytes | str | Path | BinaryIO,
+    grobid_url: str | None,
+    timeout: int,
+    retry_timeout: int,
+    max_retry: int,
+    **grobid_kwargs,
+) -> str:
     client = GrobidClient(base_url=grobid_url, timeout=timeout)
     attempts = max(1, max_retry)
 

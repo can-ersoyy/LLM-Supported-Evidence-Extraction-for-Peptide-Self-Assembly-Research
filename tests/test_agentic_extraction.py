@@ -133,15 +133,16 @@ def test_sanitize_resolves_aliases_validates_ranges_and_deduplicates():
 
     cleaned, report = sanitize_and_validate_entries(raw_entries, aliases=aliases)
 
-    # First two entries merge into one (same resolved sequence, caps, solvent, pH, temp)
-    # Wait: one has concentration=None and one has concentration=2.0 so their dedup keys differ
-    # unless concentration matches; verify both got resolved to KLVFF with Acetylation/Amidation
+    # First two entries merge into one via subsumption (same resolved KLVFF, caps, PBS, pH 7.4,
+    # temp 25.0; second entry adds concentration=2.0 and detection_method=['TEM']).
+    assert len(cleaned) == 2
+    assert report.duplicates_merged == 1
     assert cleaned[0].sequence == "KLVFF"
     assert cleaned[0].n_terminal == "Acetylation"
     assert cleaned[0].c_terminal == "Amidation"
-    assert cleaned[1].sequence == "KLVFF"
-    assert cleaned[1].n_terminal == "Acetylation"
-    assert cleaned[1].c_terminal == "Amidation"
+    assert cleaned[0].peptide_concentration == 2.0
+    assert cleaned[0].detection_method == ["TEM"]
+    assert cleaned[1].sequence == "FF"
 
     # Physical errors detected on entry 2
     assert report.has_errors is True
@@ -1191,11 +1192,148 @@ def test_stage2_runs_tables_and_figures_before_prose_and_passes_summary():
 
     assert call_order == ["table", "figure", "prose"]
     assert captured_prose_kwargs["tables_extracted_separately"] is True
-    summary = captured_prose_kwargs["visual_entries_summary"]
-    assert "FF: 2" in summary
-    assert "organogel" in summary
-    assert "toluene" in summary
-    assert "nanosphere" in summary
+    assert "visual_entries_summary" not in captured_prose_kwargs
+
+
+def test_sandbox_deduplicates_redundant_solvent_equal_to_solution():
+    e_fig = PeptideLLMEntry(
+        sequence="F",
+        type=PeptideAssemblyType.HYDROGEL,
+        n_terminal="Fmoc",
+        c_terminal="Free",
+        solution="H2O",
+        solvent="H2O",
+        volume_ratio=[1],
+        temperature=25.0,
+        peptide_concentration=5.0,
+        detection_method=["TEM"],
+        evidence_span=EvidenceSpan(sequence="[fig-0]"),
+    )
+    e_prose = PeptideLLMEntry(
+        sequence="F",
+        type=PeptideAssemblyType.HYDROGEL,
+        n_terminal="Fmoc",
+        c_terminal="Free",
+        solution="H2O",
+        solvent=None,
+        volume_ratio=[1],
+        temperature=25.0,
+        peptide_concentration=5.0,
+        detection_method=["Rheology"],
+        preparation_protocol="Dissolved in DMSO and diluted in water.",
+        evidence_span=EvidenceSpan(sequence="[sec-1/p-0/s-1]", solution="[sec-1/p-0/s-2]"),
+    )
+    cleaned, report = sanitize_and_validate_entries(
+        [e_fig, e_prose], estimate_solvent_ph=False
+    )
+    assert len(cleaned) == 1
+    assert report.duplicates_merged == 1
+    assert cleaned[0].preparation_protocol == "Dissolved in DMSO and diluted in water."
+    assert set(cleaned[0].detection_method or []) == {"TEM", "Rheology"}
+
+
+def test_sandbox_subsumes_underspecified_figure_entry_into_prose_entries():
+    # Single richer prose entry subsumes barebones figure entry and preserves figure metadata
+    fig_entry = PeptideLLMEntry(
+        sequence="FG",
+        type=PeptideAssemblyType.HYDROGEL,
+        n_terminal="Fmoc",
+        c_terminal="Free",
+        solution="H2O",
+        volume_ratio=[1],
+        temperature=25.0,
+        ph=None,
+        peptide_concentration=5.0,
+        incubation_period=1440,
+        detection_method=["Vial Inversion"],
+        evidence_span=EvidenceSpan(sequence="[fig-0]", incubation_period="[fig-0]"),
+    )
+    prose_entry = PeptideLLMEntry(
+        sequence="FG",
+        type=PeptideAssemblyType.HYDROGEL,
+        n_terminal="Fmoc",
+        c_terminal="Free",
+        solution="H2O",
+        volume_ratio=[1],
+        temperature=25.0,
+        ph=6.5,
+        peptide_concentration=5.0,
+        detection_method=["TEM"],
+        evidence_span=EvidenceSpan(sequence="[sec-2/p-1/s-2]", ph="[sec-2/p-1/s-2]"),
+    )
+    cleaned, report = sanitize_and_validate_entries(
+        [fig_entry, prose_entry], estimate_solvent_ph=False
+    )
+    assert len(cleaned) == 1
+    assert report.duplicates_merged == 1
+    assert cleaned[0].ph == 6.5
+    assert cleaned[0].incubation_period == 1440
+    assert set(cleaned[0].detection_method or []) == {"TEM", "Vial Inversion"}
+
+    # Multiple richer prose entries (pH 4.0 and 6.5) drop underspecified pH=None figure entry
+    # without merging distinct pH entries or distinct assembly types
+    prose_ph4 = prose_entry.model_copy(update={"ph": 4.0})
+    prose_none = prose_entry.model_copy(update={"ph": 8.0, "type": PeptideAssemblyType.NONE})
+    cleaned2, report2 = sanitize_and_validate_entries(
+        [fig_entry, prose_ph4, prose_entry, prose_none], estimate_solvent_ph=False
+    )
+    assert len(cleaned2) == 3
+    assert report2.duplicates_merged == 1
+    assert sorted((e.ph, e.type.value) for e in cleaned2) == [
+        (4.0, "hydrogel"),
+        (6.5, "hydrogel"),
+        (8.0, "none"),
+    ]
+
+
+def test_prose_extractor_does_not_inject_do_not_duplicate_suppression():
+    from peptide_extractor.agentic.agents import ProseExtractorAgent
+
+    captured_inputs: list[str] = []
+    mock_controller = MagicMock()
+
+    def _fake_extract(prompt_text, **kwargs):
+        captured_inputs.append(prompt_text)
+        return PeptideExtractionResult(entries=[])
+
+    mock_controller.extract_peptides.side_effect = _fake_extract
+    cfg = AgenticExtractionConfig()
+    with patch("peptide_extractor.agentic.agents.LLMController", return_value=mock_controller):
+        agent = ProseExtractorAgent(cfg)
+        agent.run(
+            "[sec-1/p-0/s-0] Fmoc-FG forms a hydrogel up to pH 6.5.",
+            tables_extracted_separately=True,
+            visual_entries_summary="Sequence Counts (1 total): FG: 1",
+        )
+
+    assert len(captured_inputs) == 1
+    assert "Already Extracted Table/Figure Entries" not in captured_inputs[0]
+    assert "downstream deduplication" in captured_inputs[0].lower()
+
+
+def test_sandbox_canonicalizes_ultra_pure_water_and_dmso_cosolvent():
+    raw = [
+        PeptideLLMEntry(
+            sequence="FF",
+            type=PeptideAssemblyType.HYDROGEL,
+            n_terminal="Fmoc",
+            c_terminal="Free",
+            solution="ultra pure water",
+            solvent="DMSO",
+            peptide_concentration=5.0,
+        ),
+        PeptideLLMEntry(
+            sequence="FG",
+            type=PeptideAssemblyType.HYDROGEL,
+            n_terminal="Fmoc",
+            c_terminal="Free",
+            solution="DMSO/ultrapure water",
+            peptide_concentration=5.0,
+        ),
+    ]
+    cleaned, _ = sanitize_and_validate_entries(raw, estimate_solvent_ph=False)
+    assert cleaned[0].solution == "DMSO/H2O"
+    assert cleaned[1].solution == "DMSO/H2O"
 
 
 def test_sandbox_flags_missing_registered_alias_as_error():
@@ -1336,3 +1474,205 @@ def test_figure_extractor_agent_includes_labeled_caption_and_all_figure_guidance
     assert "Surrounding Figure Discussion / Legend from Paper:\nHydrogels formed from pH 5 to 12." in prompt_text
     assert passed_blocks[1] == img_block
 
+
+
+def test_failing_figure_call_skips_only_that_figure():
+    """A degenerate/unparseable figure response must not discard the paper's other entries."""
+    blocks = [
+        {
+            "type": "text",
+            "text": (
+                "[sec-1/table-0] Table 1.\n"
+                "\t>>> [TABLE IMAGE ATTACHED: sec-1/table-0] <<<\n"
+                "[sec-1/fig-0] Figure 1. Phase diagram.\n"
+                "\t>>> [FIGURE IMAGE ATTACHED: sec-1/fig-0] <<<"
+            ),
+        },
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,TBL"}},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,FIG"}},
+    ]
+    scout_mock = MagicMock()
+    scout_mock.run.return_value = EntityRegistryResult(
+        peptides=[PeptideAlias(label="FF", sequence="FF", n_terminal="Fmoc", c_terminal="Free")]
+    )
+    table_mock = MagicMock()
+    table_mock.run.return_value = TableExtractionResult(
+        rows=[
+            CompactTableRow(
+                sequence="FF",
+                conditions=[
+                    CompactTableCondition(
+                        type=PeptideAssemblyType.ORGANOGEL, solution="toluene", peptide_concentration=10.0
+                    )
+                ],
+            )
+        ]
+    )
+    figure_mock = MagicMock()
+    figure_mock.run.side_effect = ValueError("Exceeds the limit (4300) for integer string conversion")
+    prose_mock = MagicMock()
+    prose_mock.run.return_value = PeptideExtractionResult(entries=[])
+
+    cfg = AgenticExtractionConfig(enable_reviewer=False)
+    with (
+        patch("peptide_extractor.agentic.orchestrator.EntityScoutAgent", return_value=scout_mock),
+        patch("peptide_extractor.agentic.orchestrator.TableExtractorAgent", return_value=table_mock),
+        patch("peptide_extractor.agentic.orchestrator.FigureExtractorAgent", return_value=figure_mock),
+        patch("peptide_extractor.agentic.orchestrator.ProseExtractorAgent", return_value=prose_mock),
+    ):
+        trace = ExtractionOrchestrator(cfg).run_with_trace(blocks)
+
+    assert figure_mock.run.called
+    assert prose_mock.run.called
+    assert any(e.type == PeptideAssemblyType.ORGANOGEL for e in trace.result.entries)
+
+
+def _gleaning_fixture(glean_side_effect):
+    blocks = [
+        {"type": "text", "text": "[sec-1/table-0] Table 1.\n\t>>> [TABLE IMAGE ATTACHED: sec-1/table-0] <<<"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,TBL"}},
+    ]
+    scout_mock = MagicMock()
+    scout_mock.run.return_value = EntityRegistryResult(peptides=[])
+
+    def _row(seq):
+        return CompactTableRow(
+            sequence=seq,
+            conditions=[CompactTableCondition(type=PeptideAssemblyType.ORGANOGEL, solution="toluene")],
+        )
+
+    table_mock = MagicMock()
+    table_mock.run.return_value = TableExtractionResult(rows=[_row("FF")])
+    table_mock.glean.side_effect = glean_side_effect(_row)
+    prose_mock = MagicMock()
+    prose_mock.run.return_value = PeptideExtractionResult(entries=[])
+    return blocks, scout_mock, table_mock, prose_mock
+
+
+def _run_gleaning(rounds, glean_side_effect):
+    blocks, scout_mock, table_mock, prose_mock = _gleaning_fixture(glean_side_effect)
+    cfg = AgenticExtractionConfig(enable_reviewer=False, table_gleaning_rounds=rounds)
+    with (
+        patch("peptide_extractor.agentic.orchestrator.EntityScoutAgent", return_value=scout_mock),
+        patch("peptide_extractor.agentic.orchestrator.TableExtractorAgent", return_value=table_mock),
+        patch("peptide_extractor.agentic.orchestrator.ProseExtractorAgent", return_value=prose_mock),
+    ):
+        trace = ExtractionOrchestrator(cfg).run_with_trace(blocks)
+    return {e.sequence for e in trace.result.entries}, table_mock
+
+
+def test_table_gleaning_adds_missing_rows_and_stops_when_empty():
+    seqs, table_mock = _run_gleaning(
+        3, lambda row: [TableExtractionResult(rows=[row("KLVFF")]), TableExtractionResult(rows=[])]
+    )
+    assert seqs == {"FF", "KLVFF"}
+    assert table_mock.glean.call_count == 2  # third round skipped after an empty result
+    first_prev = table_mock.glean.call_args_list[0].args[0]
+    assert [r.sequence for r in first_prev.rows] == ["FF"]
+
+
+def test_table_gleaning_off_by_default():
+    seqs, table_mock = _run_gleaning(0, lambda row: [TableExtractionResult(rows=[row("KLVFF")])])
+    assert seqs == {"FF"}
+    assert not table_mock.glean.called
+
+
+def test_table_agent_glean_prompt_lists_extracted_rows():
+    from peptide_extractor.agentic.agents import TableExtractorAgent
+
+    with patch("peptide_extractor.agentic.agents.LLMController") as ctrl_cls:
+        ctrl_cls.return_value.extract_peptides.return_value = TableExtractionResult(rows=[])
+        agent = TableExtractorAgent(AgenticExtractionConfig())
+        prev = TableExtractionResult(
+            rows=[CompactTableRow(sequence="FF", conditions=[CompactTableCondition(solution="toluene")])]
+        )
+        agent.run("t-0", "Table 1.", {"type": "image_url", "image_url": {"url": "x"}})
+        default_text = ctrl_cls.return_value.extract_peptides.call_args.args[0][0]["text"]
+        agent.glean(prev, "t-0", "Table 1.", {"type": "image_url", "image_url": {"url": "x"}})
+        glean_text = ctrl_cls.return_value.extract_peptides.call_args.args[0][0]["text"]
+    assert "Extract EVERY row and EVERY tested cell" in default_text
+    assert "-FF-" in glean_text and "MISSING" in glean_text
+    assert "Extract EVERY row and EVERY tested cell" not in glean_text
+    assert ctrl_cls.call_args.kwargs["stage"] == "table_glean"
+
+
+def test_multi_panel_figure_crop_extends_to_top_panels():
+    import fitz
+
+    from peptide_extractor.table_renderer import (
+        _caption_is_multi_panel,
+        _extend_multi_panel_figure_top,
+    )
+
+    doc = fitz.open()
+    page = doc.new_page(width=600, height=800)
+    body = " ".join(["Body text paragraph describing results of the experiments."] * 12)
+    page.insert_textbox(fitz.Rect(40, 40, 560, 140), body, fontsize=9)
+    page.draw_rect(fitz.Rect(60, 170, 300, 330), color=(0, 0, 0), fill=(0.8, 0.2, 0.2))  # panel (a)
+    page.insert_text((120, 165), "Water ratio (%)", fontsize=8)  # axis title (label text)
+    page.draw_rect(fitz.Rect(60, 400, 540, 520), color=(0, 0, 0), fill=(0.5, 0.5, 0.5))  # panel (h)
+
+    # GROBID-style box covering only panel (h) + caption
+    x0, y0, x1, y1 = _extend_multi_panel_figure_top(page, 40, 392, 560, 600)
+    assert y0 < 165 and y0 >= 140  # includes panel (a) and its axis title, stops at body text
+    assert x0 <= 40 and x1 >= 560 and y1 == 600
+    doc.close()
+
+    assert _caption_is_multi_panel("Figure 1 | (a) Phase diagram ... (h) Bright field images")
+    assert not _caption_is_multi_panel("Figure 1. Variation of the gel-to-sol temperature.")
+
+
+def test_parallel_visual_calls_keep_input_order():
+    import time as _time
+
+    blocks = [
+        {"type": "text", "text": "[sec-1/table-0] Table 1.\n\t>>> [TABLE IMAGE ATTACHED: sec-1/table-0] <<<"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,T0"}},
+        {"type": "text", "text": "[sec-1/table-1] Table 2.\n\t>>> [TABLE IMAGE ATTACHED: sec-1/table-1] <<<"},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,T1"}},
+    ]
+    scout_mock = MagicMock()
+    scout_mock.run.return_value = EntityRegistryResult(peptides=[])
+
+    def slow_first(table_id, **kwargs):
+        if table_id.endswith("table-0"):
+            _time.sleep(0.2)  # finishes last; must still come first
+        seq = "FFFF" if table_id.endswith("table-0") else "KLVFF"
+        return TableExtractionResult(
+            rows=[CompactTableRow(sequence=seq, conditions=[CompactTableCondition(solution="water")])]
+        )
+
+    table_mock = MagicMock()
+    table_mock.run.side_effect = slow_first
+    prose_mock = MagicMock()
+    prose_mock.run.return_value = PeptideExtractionResult(entries=[])
+    cfg = AgenticExtractionConfig(enable_reviewer=False, max_parallel_visual_calls=4)
+    with (
+        patch("peptide_extractor.agentic.orchestrator.EntityScoutAgent", return_value=scout_mock),
+        patch("peptide_extractor.agentic.orchestrator.TableExtractorAgent", return_value=table_mock),
+        patch("peptide_extractor.agentic.orchestrator.ProseExtractorAgent", return_value=prose_mock),
+    ):
+        trace = ExtractionOrchestrator(cfg).run_with_trace(blocks)
+    assert table_mock.run.call_count == 2
+    assert [e.sequence for e in trace.result.entries] == ["FFFF", "KLVFF"]
+
+
+def test_figure_transcription_prompt_suffix():
+    from peptide_extractor.agentic.agents import format_figure_transcription
+    from peptide_extractor.agentic.schemas import FigureDataPoint, FigureTranscription
+
+    assert format_figure_transcription(None) == ""
+    assert format_figure_transcription(FigureTranscription(figure_kind="micrograph")) == ""
+    t = FigureTranscription(
+        figure_kind="grid_or_well_plate",
+        x_axis="Water ratio (%)",
+        y_axis="Boc-FF concentration (g/l)",
+        legend=["red: spheres", "uncoloured: clear solution"],
+        points=[
+            FigureDataPoint(x="90", y="0.2", state="spheres"),
+            FigureDataPoint(x="10", y="0.2", state="uncoloured: clear solution"),
+        ],
+    )
+    out = format_figure_transcription(t)
+    assert "2 point(s)" in out and "x=10; y=0.2 -> uncoloured: clear solution" in out
+    assert 'type: "none"' in out

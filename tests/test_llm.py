@@ -247,7 +247,7 @@ def test_run_extraction_selects_pdf_prompt(monkeypatch):
     captured = {}
 
     class DummyController:
-        def __init__(self, provider, model_name, structured_output, system_prompt):
+        def __init__(self, provider, model_name, structured_output, system_prompt, **kwargs):
             captured["provider"] = provider
             captured["model_name"] = model_name
             captured["system_prompt"] = system_prompt
@@ -306,7 +306,7 @@ def test_run_extraction_selects_text_prompt_for_blocks(monkeypatch):
     captured = {}
 
     class DummyController:
-        def __init__(self, provider, model_name, structured_output, system_prompt):
+        def __init__(self, provider, model_name, structured_output, system_prompt, **kwargs):
             captured["system_prompt"] = system_prompt
 
         def extract_peptides(self, paper_content, stream=True, filename="paper.pdf"):
@@ -349,7 +349,7 @@ def test_factored_extraction_splits_and_merges_shared_conditions(monkeypatch):
     calls = []
 
     class DummyFactoredController:
-        def __init__(self, provider, model_name, structured_output, system_prompt):
+        def __init__(self, provider, model_name, structured_output, system_prompt, **kwargs):
             self.structured_output = structured_output
 
         def extract_peptides(self, paper_content, stream=True, filename="paper.pdf"):
@@ -431,7 +431,7 @@ def test_factored_extraction_uses_separate_table_provider_and_model(monkeypatch)
     init_calls = []
 
     class DummyController:
-        def __init__(self, provider, model_name, structured_output, system_prompt):
+        def __init__(self, provider, model_name, structured_output, system_prompt, **kwargs):
             init_calls.append((structured_output, provider, model_name))
             self.structured_output = structured_output
 

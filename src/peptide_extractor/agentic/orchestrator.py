@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import re
 from typing import Any
@@ -41,31 +41,6 @@ _SCHEME_CAPTION_RE = re.compile(
 def _is_scheme_figure(caption_text: str) -> bool:
     """Return True if a figure caption looks like a chemical structure or synthesis scheme."""
     return bool(caption_text and _SCHEME_CAPTION_RE.search(caption_text))
-
-
-def _format_visual_entries_summary(
-    entries: Sequence[PeptideLLMEntry], max_lines: int = 40
-) -> str:
-    """Format a compact summary of entries already extracted from tables/figures."""
-    if not entries:
-        return ""
-    seq_counts = Counter((e.sequence or "").strip().upper() or "?" for e in entries)
-    counts_str = ", ".join(f"{seq}: {cnt}" for seq, cnt in sorted(seq_counts.items()))
-    lines = [f"Sequence Counts ({len(entries)} total): {counts_str}"]
-    for entry in entries[:max_lines]:
-        etype = entry.type.value if hasattr(entry.type, "value") else (entry.type or "None")
-        conc_str = (
-            f"{entry.peptide_concentration} {entry.peptide_concentration_unit or ''}".strip()
-            if entry.peptide_concentration is not None
-            else "None"
-        )
-        lines.append(
-            f"- ({entry.sequence}, type={etype}, sol={entry.solution or entry.solvent}, "
-            f"T={entry.temperature}, pH={entry.ph}, conc={conc_str})"
-        )
-    if len(entries) > max_lines:
-        lines.append(f"... and {len(entries) - max_lines} additional table/figure entries.")
-    return "\n".join(lines)
 
 
 def _extract_table_context(
@@ -206,10 +181,10 @@ class ExtractionOrchestrator:
         all_entries: list[PeptideLLMEntry] = []
         visual_entries: list[PeptideLLMEntry] = []
 
-        if table_items:
-            table_agent = TableExtractorAgent(self.config)
-            for table_id, caption_text, image_block in table_items:
-                table_ctx = _extract_table_context(source_text, table_id, caption_text)
+        def _table_job(item: tuple[str, str, dict[str, Any]]) -> list[PeptideLLMEntry] | None:
+            table_id, caption_text, image_block = item
+            table_ctx = _extract_table_context(source_text, table_id, caption_text)
+            try:
                 table_res = table_agent.run(
                     table_id=table_id,
                     caption_text=caption_text,
@@ -218,13 +193,63 @@ class ExtractionOrchestrator:
                     table_context=table_ctx,
                     filename=filename,
                 )
-                merged = merge_table_result_with_shared(table_res, shared_defaults, table_id)
-                visual_entries.extend(merged)
+            except Exception as exc:
+                # One malformed/degenerate response must not discard the whole paper.
+                logger.warning(
+                    f"[Orchestrator] Skipping table [{table_id}] in {filename}: "
+                    f"{type(exc).__name__}: {str(exc)[:200]}"
+                )
+                return None
+            for glean_round in range(self.config.table_gleaning_rounds):
+                try:
+                    gleaned = table_agent.glean(
+                        table_res,
+                        table_id=table_id,
+                        caption_text=caption_text,
+                        image_block=image_block,
+                        registry=registry,
+                        table_context=table_ctx,
+                        filename=filename,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        f"[Orchestrator] Gleaning round {glean_round + 1} failed for table "
+                        f"[{table_id}] in {filename}: {type(exc).__name__}: {str(exc)[:200]}"
+                    )
+                    break
+                logger.info(
+                    f"[Orchestrator] Gleaning round {glean_round + 1} for table [{table_id}]: "
+                    f"+{len(gleaned.rows)} row(s)"
+                )
+                if not gleaned.rows:
+                    break
+                table_res = table_res.model_copy(
+                    update={"rows": list(table_res.rows) + list(gleaned.rows)}
+                )
+            return merge_table_result_with_shared(table_res, shared_defaults, table_id)
 
-        if active_figures:
-            figure_agent = FigureExtractorAgent(self.config)
-            for fig_id, caption_text, image_block in active_figures:
-                fig_ctx = _extract_table_context(source_text, fig_id, caption_text)
+        def _figure_job(item: tuple[str, str, dict[str, Any]]) -> list[PeptideLLMEntry] | None:
+            fig_id, caption_text, image_block = item
+            fig_ctx = _extract_table_context(source_text, fig_id, caption_text)
+            transcription = None
+            if self.config.figure_derender:
+                try:
+                    transcription = figure_agent.derender(
+                        figure_id=fig_id,
+                        caption_text=caption_text,
+                        image_block=image_block,
+                        filename=filename,
+                    )
+                    logger.info(
+                        f"[Orchestrator] Figure [{fig_id}] transcription: kind={transcription.figure_kind}, "
+                        f"{len(transcription.points)} point(s)"
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        f"[Orchestrator] Figure derender failed for [{fig_id}] in {filename} "
+                        f"(continuing without it): {type(exc).__name__}: {str(exc)[:200]}"
+                    )
+            try:
                 fig_res = figure_agent.run(
                     figure_id=fig_id,
                     caption_text=caption_text,
@@ -232,14 +257,39 @@ class ExtractionOrchestrator:
                     registry=registry,
                     figure_context=fig_ctx,
                     filename=filename,
+                    transcription=transcription,
                 )
+            except Exception as exc:
+                # One malformed/degenerate response must not discard the whole paper.
+                logger.warning(
+                    f"[Orchestrator] Skipping figure [{fig_id}] in {filename}: "
+                    f"{type(exc).__name__}: {str(exc)[:200]}"
+                )
+                return None
+            if not fig_res.rows:
+                return []
+            return merge_table_result_with_shared(fig_res, shared_defaults, fig_id)
+
+        table_agent = TableExtractorAgent(self.config) if table_items else None
+        figure_agent = FigureExtractorAgent(self.config) if active_figures else None
+        jobs = [(_table_job, item) for item in table_items] + [
+            (_figure_job, item) for item in active_figures
+        ]
+        workers = min(self.config.max_parallel_visual_calls, len(jobs)) if jobs else 1
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(lambda job: job[0](job[1]), jobs))
+        else:
+            results = [fn(item) for fn, item in jobs]
+        # Merge in input order (tables first, then figures) so output does not depend on timing.
+        for (fn, _), res in zip(jobs, results):
+            if res is None:
+                continue
+            if fn is _figure_job:
                 trace.figures_processed += 1
-                if fig_res.rows:
-                    merged = merge_table_result_with_shared(fig_res, shared_defaults, fig_id)
-                    visual_entries.extend(merged)
+            visual_entries.extend(res)
 
         all_entries.extend(visual_entries)
-        visual_entries_summary = _format_visual_entries_summary(visual_entries)
 
         prose_agent = ProseExtractorAgent(self.config)
         prose_result = prose_agent.run(
@@ -247,7 +297,6 @@ class ExtractionOrchestrator:
             registry=registry,
             tables_extracted_separately=bool(table_items),
             filename=filename,
-            visual_entries_summary=visual_entries_summary,
         )
         all_entries.extend(prose_result.entries)
 

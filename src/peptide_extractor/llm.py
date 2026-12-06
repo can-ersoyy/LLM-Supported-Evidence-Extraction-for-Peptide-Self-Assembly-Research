@@ -119,9 +119,15 @@ class LLMController:
         api_key: Optional[str] = None,
         base_url: Optional[str] = None,  # used for remote llm connection via ollama
         stream: bool = False,
+        stage: Optional[str] = None,
         **kwargs: Any,
     ):
         self.provider = provider
+        self.temperature = temperature
+        # Label used for per-stage usage accounting in experiment runs.
+        self.stage = stage or (
+            structured_output.__name__ if structured_output is not None else "llm"
+        )
         self.system_prompt = system_prompt
         self.structured_output = structured_output
         self.model_name = model_name or (
@@ -159,6 +165,29 @@ class LLMController:
         else:
             self.structured_llm = self.llm
 
+    def _invoke(self, messages: List[BaseMessage], callbacks: Optional[list] = None) -> Any:
+        """Invoke the model; inside an experiment run, go through the cache + usage tracker."""
+        from peptide_extractor.experiments.runtime import (
+            current_runtime,
+            invoke_with_runtime,
+        )
+
+        if current_runtime() is None:
+            if callbacks:
+                return self.structured_llm.invoke(messages, config={"callbacks": callbacks})
+            return self.structured_llm.invoke(messages)
+
+        return invoke_with_runtime(
+            lambda config: self.structured_llm.invoke(messages, config=config),
+            stage=self.stage,
+            provider=self.provider,
+            model_name=self.model_name,
+            temperature=self.temperature,
+            messages=messages,
+            schema=self.structured_output,
+            callbacks=callbacks,
+        )
+
     def classify_paper(
         self,
         title: Union[str, PaperMetadata],
@@ -185,7 +214,7 @@ class LLMController:
             messages.append(SystemMessage(content=self.system_prompt))
         messages.append(HumanMessage(content=user_content))
 
-        res = self.structured_llm.invoke(messages)
+        res = self._invoke(messages)
         if isinstance(res, dict) and self.structured_output:
             return self.structured_output(**res)
         return res
@@ -216,10 +245,10 @@ class LLMController:
 
         if should_stream:
             callbacks = [StreamingTokenPrinter()]
-            res = self.structured_llm.invoke(messages, config={"callbacks": callbacks})
+            res = self._invoke(messages, callbacks=callbacks)
             logger.info(f"LLM output: {res}")
         else:
-            res = self.structured_llm.invoke(messages)
+            res = self._invoke(messages)
             logger.info(f"LLM output: {res}")
 
         if isinstance(res, dict) and self.structured_output:
@@ -276,9 +305,9 @@ class LLMController:
 
         if should_stream:
             callbacks = [StreamingTokenPrinter()]
-            res = self.structured_llm.invoke(messages, config={"callbacks": callbacks})
+            res = self._invoke(messages, callbacks=callbacks)
         else:
-            res = self.structured_llm.invoke(messages)
+            res = self._invoke(messages)
 
         logger.info(f"LLM output: {res}")
         if isinstance(res, dict) and self.structured_output:
@@ -294,7 +323,7 @@ class LLMController:
             HumanMessage(content=f"Field value: {field_value}\n\nEvidence: {evidence}")
         )
 
-        res = self.structured_llm.invoke(messages)
+        res = self._invoke(messages)
         if isinstance(res, dict) and self.structured_output:
             return self.structured_output(**res)
         return res
@@ -312,7 +341,7 @@ class LLMController:
             )
         )
 
-        res = self.structured_llm.invoke(messages)
+        res = self._invoke(messages)
         if isinstance(res, dict) and self.structured_output:
             return self.structured_output(**res)
         return res

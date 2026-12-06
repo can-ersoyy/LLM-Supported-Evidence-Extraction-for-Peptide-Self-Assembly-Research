@@ -787,6 +787,68 @@ def expand_entries_peptideminer_synthetic(
     return result
 
 
+@dataclass
+class GoldenMatchResult:
+    """Row-level outcome of the strict 1-to-1 matching used by :func:`compare_runs`."""
+
+    llm_entries: list[PeptideEntry]  # after assumptions / synthetic expansion
+    covered_pmids: set[str]
+    manual_covered: list[PeptideEntry]
+    pairs: list[tuple[PeptideEntry, PeptideEntry]]
+    unmatched_manual: list[PeptideEntry]
+    unmatched_llm: list[PeptideEntry]
+
+
+def match_golden_rows(
+    manual_entries: Sequence[PeptideEntry],
+    llm_entries: Sequence[PeptideEntry],
+    min_similarity: float = 0.1,
+    *,
+    apply_assumptions: bool = True,
+    synthetic_sampling: bool = False,
+    synthetic_config: Optional[SyntheticSamplingConfig] = None,
+) -> GoldenMatchResult:
+    """Preprocess LLM entries and greedily pair them 1-to-1 with manual rows per (pmid, sequence)."""
+    if synthetic_sampling:
+        processed = expand_entries_peptideminer_synthetic(llm_entries, config=synthetic_config)
+    elif apply_assumptions:
+        processed = apply_default_assumptions(llm_entries)
+    else:
+        processed = list(llm_entries)
+
+    covered_pmids = {e.pmid for e in manual_entries} & {e.pmid for e in processed}
+    manual_covered = [e for e in manual_entries if e.pmid in covered_pmids]
+
+    m_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
+    for e in manual_covered:
+        m_by_ps[(e.pmid, e.sequence.upper())].append(e)
+    l_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
+    for e in processed:
+        if e.pmid in covered_pmids:
+            l_by_ps[(e.pmid, e.sequence.upper())].append(e)
+
+    pairs: list[tuple[PeptideEntry, PeptideEntry]] = []
+    unmatched_m: list[PeptideEntry] = []
+    unmatched_l: list[PeptideEntry] = []
+    # Sorted for deterministic output ordering.
+    for key in sorted(set(m_by_ps) | set(l_by_ps)):
+        p, um, ul = _match_entries_for_sequence(
+            m_by_ps.get(key, []), l_by_ps.get(key, []), min_similarity=min_similarity
+        )
+        pairs.extend(p)
+        unmatched_m.extend(um)
+        unmatched_l.extend(ul)
+
+    return GoldenMatchResult(
+        llm_entries=list(processed),
+        covered_pmids=covered_pmids,
+        manual_covered=manual_covered,
+        pairs=pairs,
+        unmatched_manual=unmatched_m,
+        unmatched_llm=unmatched_l,
+    )
+
+
 def compare_runs(
     manual_entries: Sequence[PeptideEntry],
     llm_entries: Sequence[PeptideEntry],
@@ -797,17 +859,20 @@ def compare_runs(
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> GoldenBenchmarkReport:
     """Compare LLM-extracted entries against golden-dataset manual entries."""
-    if synthetic_sampling:
-        llm_entries = expand_entries_peptideminer_synthetic(
-            llm_entries, config=synthetic_config
-        )
-    elif apply_assumptions:
-        llm_entries = apply_default_assumptions(llm_entries)
+    match = match_golden_rows(
+        manual_entries,
+        llm_entries,
+        min_similarity=min_similarity,
+        apply_assumptions=apply_assumptions,
+        synthetic_sampling=synthetic_sampling,
+        synthetic_config=synthetic_config,
+    )
+    llm_entries = match.llm_entries
     manual_pmids = {e.pmid for e in manual_entries}
     llm_pmids = {e.pmid for e in llm_entries}
-    covered_pmids = manual_pmids & llm_pmids
+    covered_pmids = match.covered_pmids
 
-    manual_covered = [e for e in manual_entries if e.pmid in covered_pmids]
+    manual_covered = match.manual_covered
     manual_none_covered = sum(
         1 for e in manual_covered if (e.type or "").lower() == "none"
     )
@@ -820,28 +885,9 @@ def compare_runs(
     }
     seq_overlap = len(m_seqs & l_seqs)
 
-    m_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
-    for e in manual_covered:
-        m_by_ps[(e.pmid, e.sequence.upper())].append(e)
-
-    l_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
-    for e in llm_entries:
-        if e.pmid in covered_pmids:
-            l_by_ps[(e.pmid, e.sequence.upper())].append(e)
-
-    matched_pairs: list[tuple[PeptideEntry, PeptideEntry]] = []
-    unmatched_m_count = 0
-    unmatched_l_count = 0
-
-    for key in set(m_by_ps.keys()) | set(l_by_ps.keys()):
-        pairs, um, ul = _match_entries_for_sequence(
-            m_by_ps.get(key, []),
-            l_by_ps.get(key, []),
-            min_similarity=min_similarity,
-        )
-        matched_pairs.extend(pairs)
-        unmatched_m_count += len(um)
-        unmatched_l_count += len(ul)
+    matched_pairs = match.pairs
+    unmatched_m_count = len(match.unmatched_manual)
+    unmatched_l_count = len(match.unmatched_llm)
 
     eval_fields = [
         "type",

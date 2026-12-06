@@ -52,6 +52,7 @@ def init_db(db_engine: Optional[Engine] = None) -> None:
     from peptide_extractor.db.raw_provider_record import (  # noqa: F401
         RawProviderRecord,
     )
+    from peptide_extractor.db.extraction_run import ExtractionRun  # noqa: F401
 
     target_engine = db_engine or engine
     SQLModel.metadata.create_all(target_engine)

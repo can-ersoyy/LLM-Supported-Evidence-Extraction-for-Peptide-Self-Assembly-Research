@@ -35,6 +35,10 @@ from peptide_extractor.db.extraction_evaluation import (
     EvaluationCategory,
     ExtractionEvaluation,
 )
+from peptide_extractor.db.extraction_run import (
+    ExtractionRun,
+    ExtractionRunStatus,
+)
 from peptide_extractor.db.golden_disagreement_audit import (
     AuditType,
     DisagreementVerdict,
@@ -49,6 +53,8 @@ __all__ = [
     "ExtractionEvaluation",
     "EvaluationCategory",
     "GoldenDisagreementAudit",
+    "ExtractionRun",
+    "ExtractionRunStatus",
     "AuditType",
     "DisagreementVerdict",
     "DatasetSubset",

@@ -1,0 +1,12 @@
+# Runs made before the experiment harness, imported with
+#   uv run python -m peptide_extractor.cli experiment register-legacy --from-file experiments/legacy_runs.yaml
+# Importing only re-scores existing PeptideEntry rows: no LLM calls. Labels from docs/seminar_notes.
+runs:
+  - {run_identifier: 1795560868, name: legacy_agentic_v0, notes: "10. seminar V0: agentic, tables_as_images"}
+  - {run_identifier: 1795615147, name: legacy_agentic_v1, notes: "10. seminar V1: + remaining SAPDB/PeptideMiner assumptions"}
+  - {run_identifier: 1795686322, name: legacy_agentic_v2, notes: "10. seminar V2: raster images + vector drawings passed to LLM"}
+  - {run_identifier: 1795687518, name: legacy_factored_norm, notes: "10. seminar: factored, normalization changes"}
+  - {run_identifier: 1795688610, name: legacy_agentic_v3, notes: "10. seminar V3 (audit_report_v3)"}
+  - {run_identifier: 1796290718, name: legacy_agentic_grobid_fix, notes: "11. seminar: figure extraction fixes (GROBID)"}
+  - {run_identifier: 1795731217, name: legacy_direct_pdf_pm23, notes: "benchmarks.md: Direct PDF on PeptideMiner test set"}
+  - {run_identifier: 1796289257, name: legacy_agentic_hybrid_pm23, notes: "benchmarks.md: Agentic Hybrid on PeptideMiner test set"}

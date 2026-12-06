@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import logging
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -325,6 +326,93 @@ def _expand_caption_only_figure_rect(
     return x0, y0, x1, y1
 
 
+_FLOAT_CAPTION_RE = re.compile(r"^\s*(table|figure|fig\.|scheme|chart)\s*[0-9ivx]+", re.I)
+_PANEL_REF_RE = re.compile(r"\(([a-h])\)")
+
+
+def _is_body_text_block(block: Any, page_width: float) -> bool:
+    x0, _, x1, _, text = block[:5]
+    words = len(text.split())
+    return words >= 25 or ((x1 - x0) > 0.35 * page_width and words >= 12)
+
+
+def _is_float_caption_block(block: Any) -> bool:
+    """Caption of another table/figure/scheme: everything above it belongs to that float."""
+    return bool(_FLOAT_CAPTION_RE.match(block[4]))
+
+
+def _caption_is_multi_panel(caption: str | None) -> bool:
+    return len(set(_PANEL_REF_RE.findall(caption or ""))) >= 2
+
+
+def _extend_multi_panel_figure_top(
+    page: Any,
+    x0: float,
+    y0: float,
+    x1: float,
+    y1: float,
+    padding: float = 8.0,
+    min_extension: float = 35.0,
+) -> tuple[float, float, float, float]:
+    """Grow a figure box upward over the panels above it, up to the nearest body text.
+
+    GROBID often returns coordinates covering only the last panel row + caption of a
+    multi-panel figure (e.g. Nature Commun. Fig. 1 where panel (a) is a phase diagram), and
+    such a box already "contains a graphic", so ``_expand_caption_only_figure_rect`` keeps
+    it. Graphics (raster images, vector drawings) and short label text (axis titles, tick
+    labels, panel letters) between the box top and the closest body-text paragraph or
+    other float caption above are added to the crop.
+    """
+    pr = page.rect
+    blocks = [b for b in page.get_text("blocks") if b[6] == 0]
+    ceiling = pr.y0
+    for b in blocks:
+        bx0, _, bx1, by1 = b[:4]
+        if by1 <= y0 + 2 and bx1 > x0 and bx0 < x1 and (
+            _is_body_text_block(b, pr.width) or _is_float_caption_block(b)
+        ):
+            ceiling = max(ceiling, by1)
+
+    def _in_region(r: Any) -> bool:
+        return r.y1 > ceiling and r.y0 < y0 and r.x1 > x0 - 10 and r.x0 < x1 + 10
+
+    graphics: list[Any] = []
+    try:
+        for info in page.get_image_info():
+            r = fitz_rect(info["bbox"])
+            if r.width * r.height > 100 and _in_region(r):
+                graphics.append(r)
+    except Exception:
+        pass
+    try:
+        for d in page.get_drawings():
+            r = d.get("rect")
+            if r is None or r.is_empty or (r.width < 10 and r.height < 10):
+                continue
+            if _in_region(r):
+                graphics.append(r)
+    except Exception:
+        pass
+    if not graphics:
+        return x0, y0, x1, y1
+    for b in blocks:
+        r = fitz_rect(b[:4])
+        if _in_region(r) and not _is_body_text_block(b, pr.width) and not _is_float_caption_block(b):
+            graphics.append(r)
+    if y0 - min(r.y0 for r in graphics) < min_extension:
+        return x0, y0, x1, y1  # small grows are header rules / running heads
+    new_y0 = max(ceiling, min(r.y0 for r in graphics) - padding)
+    new_x0 = max(pr.x0, min([x0] + [r.x0 for r in graphics]) - padding)
+    new_x1 = min(pr.x1, max([x1] + [r.x1 for r in graphics]) + padding)
+    return new_x0, min(y0, new_y0), new_x1, y1
+
+
+def fitz_rect(coords: Any) -> Any:
+    import pymupdf
+
+    return pymupdf.Rect(*coords)
+
+
 def _locate_caption_boxes_in_pdf(
     doc: Any, caption: str
 ) -> dict[int, list[tuple[float, float, float, float]]]:
@@ -350,6 +438,7 @@ def crop_figures_from_pdf(
     dpi: int = 300,
     padding: float = 8.0,
     top_padding: float = 20.0,
+    extend_multi_panel: bool = True,
 ) -> int:
     """Crop original figure/image regions directly from a PDF using GROBID coords (with caption fallback).
 
@@ -400,6 +489,10 @@ def crop_figures_from_pdf(
                 x0, y0, x1, y1 = _expand_caption_only_figure_rect(
                     page, x0, y0, x1, y1, page_rect, padding, top_padding=top_padding
                 )
+                if extend_multi_panel and _caption_is_multi_panel(image_node.caption):
+                    x0, y0, x1, y1 = _extend_multi_panel_figure_top(
+                        page, x0, y0, x1, y1, padding=padding
+                    )
                 if x1 <= x0 or y1 <= y0:
                     continue
                 clip = fitz.Rect(x0, y0, x1, y1)

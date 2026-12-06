@@ -1,0 +1,352 @@
+"""Tests for the experiment harness (cache, runtime, spec, scoring, run registry, comparison)."""
+
+import json
+from unittest.mock import MagicMock
+
+import pytest
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import BaseModel
+from sqlmodel import Session, SQLModel, create_engine
+
+from peptide_extractor.db import ExtractionMode, PeptideEntry
+from peptide_extractor.db.extraction_run import ExtractionRun, ExtractionRunStatus
+from peptide_extractor.experiments import runner as runner_mod
+from peptide_extractor.experiments.compare import format_diff, format_leaderboard
+from peptide_extractor.experiments.corpora import guess_corpus_name, resolve_corpus
+from peptide_extractor.experiments.runtime import (
+    CacheMode,
+    ExperimentRuntime,
+    LLMCache,
+    UsageTracker,
+    activate_runtime,
+    build_cache_key,
+    current_runtime,
+    invoke_with_runtime,
+)
+from peptide_extractor.experiments.scoring import classify_source, score_entries
+from peptide_extractor.experiments.spec import BenchmarkSettings, load_spec
+from peptide_extractor.golden_benchmark import compare_runs, match_golden_rows
+from peptide_extractor.llm import LLMController
+
+
+class _Out(BaseModel):
+    value: int
+
+
+def _msgs(text="hello", image="A" * 5000):
+    return [
+        SystemMessage(content="system prompt"),
+        HumanMessage(content=[{"type": "text", "text": text}, {"type": "image_url", "image_url": image}]),
+    ]
+
+
+def _key(**kw):
+    base = dict(provider="google", model_name="m", temperature=0.0, messages=_msgs(),
+                schema=_Out, sample_index=0)
+    base.update(kw)
+    return build_cache_key(**base)
+
+
+# --------------------------------------------------------------------------------------
+# Cache key & cache
+# --------------------------------------------------------------------------------------
+
+
+def test_cache_key_is_content_addressed():
+    assert _key() == _key()
+    assert _key(messages=_msgs(text="changed prompt")) != _key()
+    assert _key(messages=_msgs(image="B" * 5000)) != _key()
+    assert _key(sample_index=1) != _key()
+    assert _key(model_name="other") != _key()
+
+
+def test_llm_cache_roundtrip(tmp_path):
+    cache = LLMCache(tmp_path / "c.sqlite")
+    assert cache.get("k") is None
+    cache.put("k", {"kind": "dict", "data": {"value": 1}}, {"input_tokens": 3})
+    value, usage = cache.get("k")
+    assert value["data"] == {"value": 1} and usage["input_tokens"] == 3
+    assert len(cache) == 1
+    cache.close()
+
+
+def _invoke_counter(result):
+    calls = []
+
+    def invoke(config):
+        calls.append(config)
+        return result
+
+    return invoke, calls
+
+
+def _run_invoke(invoke, messages=None):
+    return invoke_with_runtime(
+        invoke, stage="figure", provider="google", model_name="m", temperature=0.0,
+        messages=messages or _msgs(), schema=_Out,
+    )
+
+
+def test_invoke_without_runtime_passes_through():
+    invoke, calls = _invoke_counter(_Out(value=1))
+    assert current_runtime() is None
+    assert _run_invoke(invoke) == _Out(value=1)
+    assert calls == [None]
+
+
+def test_invoke_cache_hit_miss_refresh_and_usage(tmp_path):
+    cache = LLMCache(tmp_path / "c.sqlite")
+    invoke, calls = _invoke_counter(_Out(value=7))
+
+    rt = ExperimentRuntime(cache=cache, usage=UsageTracker())
+    with activate_runtime(rt):
+        assert _run_invoke(invoke) == _Out(value=7)  # miss -> real call
+        assert _run_invoke(invoke) == {"value": 7}  # hit -> cached dict
+    assert len(calls) == 1
+    stage = rt.usage.to_dict()["figure"]
+    assert stage["calls"] == 2 and stage["cache_hits"] == 1
+
+    # A different repeat (sample_index) is a different sample -> miss.
+    with activate_runtime(ExperimentRuntime(cache=cache, sample_index=1)):
+        _run_invoke(invoke)
+    assert len(calls) == 2
+
+    # REFRESH ignores hits; OFF never touches the cache.
+    with activate_runtime(ExperimentRuntime(cache=cache, cache_mode=CacheMode.REFRESH)):
+        _run_invoke(invoke)
+    with activate_runtime(ExperimentRuntime(cache=cache, cache_mode=CacheMode.OFF)):
+        _run_invoke(invoke)
+    assert len(calls) == 4
+    cache.close()
+
+
+def test_runtime_cannot_nest(tmp_path):
+    with activate_runtime(ExperimentRuntime(cache=None)):
+        with pytest.raises(RuntimeError):
+            with activate_runtime(ExperimentRuntime(cache=None)):
+                pass
+    assert current_runtime() is None
+
+
+def _controller(stage="figure"):
+    ctrl = LLMController.__new__(LLMController)
+    ctrl.provider = "google"
+    ctrl.model_name = "m"
+    ctrl.temperature = 0.0
+    ctrl.system_prompt = "sys"
+    ctrl.structured_output = _Out
+    ctrl.stream = False
+    ctrl.stage = stage
+    ctrl.structured_llm = MagicMock()
+    ctrl.structured_llm.invoke.return_value = {"value": 3}
+    return ctrl
+
+
+def test_llm_controller_unchanged_outside_runtime():
+    ctrl = _controller()
+    assert ctrl.extract_peptides("text", stream=False) == _Out(value=3)
+    args, kwargs = ctrl.structured_llm.invoke.call_args
+    assert len(args) == 1 and kwargs == {}
+
+
+def test_llm_controller_uses_cache_inside_runtime(tmp_path):
+    ctrl = _controller()
+    cache = LLMCache(tmp_path / "c.sqlite")
+    rt = ExperimentRuntime(cache=cache)
+    with activate_runtime(rt):
+        assert ctrl.extract_peptides("text", stream=False) == _Out(value=3)
+        assert ctrl.extract_peptides("text", stream=False) == _Out(value=3)
+        ctrl.extract_peptides("other text", stream=False)
+    assert ctrl.structured_llm.invoke.call_count == 2
+    assert rt.usage.to_dict()["figure"]["cache_hits"] == 1
+    cache.close()
+
+
+# --------------------------------------------------------------------------------------
+# Spec & corpora
+# --------------------------------------------------------------------------------------
+
+
+def test_spec_inheritance_and_hash(tmp_path):
+    (tmp_path / "base.yaml").write_text(
+        "name: base\nhypothesis: h\nrepeats: 3\nextraction:\n  model_name: m\n  agentic: true\n"
+        "  agentic_config:\n    enable_reviewer: true\n    max_refinement_rounds: 2\n"
+    )
+    (tmp_path / "child.yaml").write_text(
+        "name: child\nbase: base\nextraction:\n  agentic_config:\n    enable_reviewer: false\n"
+    )
+    base = load_spec(tmp_path / "base.yaml")
+    child = load_spec(tmp_path / "child.yaml")
+    assert child.repeats == 3 and child.hypothesis is None
+    assert child.extraction["agentic_config"] == {"enable_reviewer": False, "max_refinement_rounds": 2}
+    assert child.spec_hash != base.spec_hash
+
+    # Descriptive fields do not change the hash; scoring settings do.
+    (tmp_path / "renamed.yaml").write_text(
+        (tmp_path / "base.yaml").read_text().replace("name: base", "name: renamed").replace("repeats: 3", "repeats: 1")
+    )
+    assert load_spec(tmp_path / "renamed.yaml").spec_hash == base.spec_hash
+    assert load_spec(tmp_path / "base.yaml", {"corpus": "smoke2"}).spec_hash != base.spec_hash
+
+
+def test_spec_rejects_unknown_fields(tmp_path):
+    (tmp_path / "bad.yaml").write_text("name: x\nbenchmark:\n  typo_field: 1\n")
+    with pytest.raises(Exception):
+        load_spec(tmp_path / "bad.yaml")
+
+
+def test_corpora():
+    assert len(resolve_corpus("dev10")) == 10
+    assert resolve_corpus("1,2") == ("1", "2")
+    assert guess_corpus_name(list(resolve_corpus("smoke2"))) == "smoke2"
+    with pytest.raises(KeyError):
+        resolve_corpus("nope")
+
+
+# --------------------------------------------------------------------------------------
+# Scoring
+# --------------------------------------------------------------------------------------
+
+
+def _entry(**kwargs) -> PeptideEntry:
+    defaults = dict(pmid="1", sequence="FFKK", length=4, extraction_mode=ExtractionMode.MANUAL)
+    defaults.update(kwargs)
+    return PeptideEntry(**defaults)
+
+
+def test_classify_source():
+    assert classify_source(json.dumps({"type": "[fig-2]", "sequence": "[table-0]"})) == "figure"
+    assert classify_source(json.dumps({"sequence": "[table-0]"})) == "table"
+    assert classify_source(json.dumps({"ph": "[sec-1/p-0/s-2]"})) == "prose"
+    assert classify_source(None) == "unknown"
+
+
+def _golden_fixture():
+    manual = [
+        _entry(id=1, type="fiber", peptide_concentration=1.0, solution="H2O"),
+        _entry(id=2, type="none", peptide_concentration=0.1, solution="H2O"),
+        _entry(id=3, sequence="AAAA", type="hydrogel", peptide_concentration=5.0, solution="PBS"),
+    ]
+    llm = [
+        _entry(id=10, type="fiber", peptide_concentration=1.0, solution="H2O",
+               extraction_mode=ExtractionMode.LLM, evidence_span=json.dumps({"type": "[table-0]"})),
+        _entry(id=11, type="none", peptide_concentration=0.1, solution="H2O",
+               extraction_mode=ExtractionMode.LLM, evidence_span=json.dumps({"type": "[fig-1]"})),
+        _entry(id=12, sequence="WWWW", type="tube", extraction_mode=ExtractionMode.LLM),
+    ]
+    return manual, llm
+
+
+def test_match_golden_rows_agrees_with_compare_runs():
+    manual, llm = _golden_fixture()
+    rep = compare_runs(manual, llm)
+    match = match_golden_rows(manual, llm)
+    assert len(match.pairs) == rep.matched_condition_pairs == 2
+    assert len(match.unmatched_manual) == rep.unmatched_manual_rows == 1
+
+
+def test_score_entries_rows_and_sources():
+    manual, llm = _golden_fixture()
+    score = score_entries(manual, llm, BenchmarkSettings())
+    by_status = {}
+    for r in score.rows:
+        by_status.setdefault(r["status"], []).append(r)
+    assert {r["manual_id"] for r in by_status["matched"]} == {1, 2}
+    assert [r["manual_id"] for r in by_status["missed"]] == [3]
+    assert [r["llm_id"] for r in by_status["llm_only"]] == [12]
+    m = score.metrics
+    assert m["recall_from_table"] == pytest.approx(1 / 3)
+    assert m["recall_from_figure"] == pytest.approx(1 / 3)
+    assert m["precision_figure"] == 1.0
+    assert m["none_recall"] == 1.0 and m["assembling_recall"] == 0.5
+    assert len(score.per_pmid) == 1
+
+
+# --------------------------------------------------------------------------------------
+# Registry, leaderboard, diff
+# --------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def session(tmp_path, monkeypatch):
+    engine = create_engine(f"sqlite:///{tmp_path / 'db.sqlite'}")
+    SQLModel.metadata.create_all(engine)
+    monkeypatch.setattr(runner_mod, "OUTPUT_ROOT", tmp_path / "out")
+    with Session(engine) as s:
+        yield s
+
+
+def _register(session, name, rid, rep, metrics, rows):
+    run = ExtractionRun(
+        run_identifier=rid, experiment_name=name, repeat_index=rep, corpus="dev10",
+        pmids_json=json.dumps(["1", "2"]), status=ExtractionRunStatus.DONE,
+        spec_json=json.dumps({"benchmark": BenchmarkSettings().model_dump()}),
+        metrics_json=json.dumps(metrics), tokens_in=1000, tokens_out=100, cost_usd=0.02,
+    )
+    session.add(run)
+    session.commit()
+    out = runner_mod.run_output_dir(run)
+    runner_mod._write_csv(out / "rows.csv", rows)
+    runner_mod._write_csv(out / "per_pmid.csv", [{"pmid": "1", "condition_f1": metrics["condition_f1"]}])
+
+
+def _rows(matched_ids):
+    return [
+        {"manual_id": mid, "pmid": "1", "sequence": "FF", "status": "matched" if mid in matched_ids else "missed",
+         "is_none": mid == 2, "llm_source": "figure" if mid in matched_ids else ""}
+        for mid in (1, 2)
+    ]
+
+
+def test_leaderboard_and_diff(session):
+    _register(session, "base", 100, 0, {"condition_f1": 0.50, "none_recall": 0.40}, _rows({1}))
+    _register(session, "base", 101, 1, {"condition_f1": 0.54, "none_recall": 0.42}, _rows({1}))
+    _register(session, "new", 200, 0, {"condition_f1": 0.53, "none_recall": 0.80}, _rows({1, 2}))
+    _register(session, "new", 201, 1, {"condition_f1": 0.55, "none_recall": 0.78}, _rows({1, 2}))
+
+    board = format_leaderboard(session)
+    assert "base" in board and "new" in board and "52.0 (50.0–54.0)" in board
+
+    diff = format_diff(session, "base", "new", show_rows=True)
+    lines = {ln.split("  ")[0]: ln for ln in diff.splitlines()}
+    assert "~noise" in lines["Condition F1"]
+    assert "better" in lines["None R"]
+    assert "Golden rows gained (1): 1 none via figure" in diff
+    assert "Golden rows lost   (0)" in diff
+
+    csv_path = runner_mod.export_results_csv(session, runner_mod.OUTPUT_ROOT / "results.csv")
+    assert len(csv_path.read_text().strip().splitlines()) == 5
+
+
+def test_estimate_cost():
+    usage = {"figure": {"calls": 2, "input_tokens": 1_000_000, "output_tokens": 500_000, "models": ["m"]}}
+    assert runner_mod.estimate_cost(usage, {"m": {"input_per_mtok": 1.0, "output_per_mtok": 2.0}}) == 2.0
+    assert runner_mod.estimate_cost(usage, {}) is None
+
+
+def test_cached_text_only_inside_runtime(tmp_path):
+    from peptide_extractor.experiments.runtime import (
+        CacheMode,
+        ExperimentRuntime,
+        LLMCache,
+        activate_runtime,
+        cached_text,
+        live_call_count,
+    )
+
+    calls = []
+
+    def compute():
+        calls.append(1)
+        return "<TEI/>"
+
+    assert cached_text("grobid_tei", {"pdf": "a"}, compute) == "<TEI/>"
+    assert live_call_count() is None
+    cache = LLMCache(tmp_path / "c.sqlite")
+    with activate_runtime(ExperimentRuntime(cache=cache)):
+        cached_text("grobid_tei", {"pdf": "a"}, compute)
+        cached_text("grobid_tei", {"pdf": "a"}, compute)
+        assert live_call_count() == 0
+    with activate_runtime(ExperimentRuntime(cache=cache, cache_mode=CacheMode.REFRESH)):
+        cached_text("grobid_tei", {"pdf": "a"}, compute)
+    assert len(calls) == 3  # outside, first miss, refresh; the second read was a hit

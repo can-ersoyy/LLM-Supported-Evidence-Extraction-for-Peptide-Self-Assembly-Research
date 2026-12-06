@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from peptide_extractor.agentic.schemas import (
+    FigureTranscription,
     AgenticExtractionConfig,
     DeterministicValidationReport,
     EntityRegistryResult,
@@ -55,12 +56,16 @@ You are given:
 - The location-annotated paper text
 
 RULES:
-1. Extract EVERY experimental `(peptide, condition)` combination reported in the prose/text—including negative/non-assembling controls (`type: "none"`).
-2. If tables/figures were already extracted separately (as indicated in the prompt), inspect the `Already Extracted Table/Figure Entries` summary and emit ONLY additional prose-reported experiments/conditions that are NOT already covered; otherwise extract ALL entries from both prose and tables.
-3. Always use the uppercase 1-letter `sequence` and separate `n_terminal` / `c_terminal` caps from the Peptide Registry.
-4. Always populate `solution` with the solvent/buffer system (e.g., "DMSO/H2O", "PBS", "toluene") and set `volume_ratio` (e.g., `[1]` for neat single solvents, `[5, 95]` for mixtures). NEVER treat encapsulated guest/cargo molecules (e.g., vitamin B12, riboflavin, hemin, insulin, dyes/drugs) as solvents or spawn separate rows for cargo encapsulation.
-5. If concentration is reported in `mM`, `uM`, `M`, or `wt%`, extract the numeric value in `peptide_concentration` AND set `peptide_concentration_unit` (e.g., `"mM"`, `"wt%"`). For numeric ranges (e.g., `20-30 min`, `pH 7.0-7.4`), record the midpoint.
-6. Carry over applicable `shared_conditions` (temperature, pH, incubation_period, linear_cyclic, peptide_conjugate_mixture, detection_method, preparation_protocol) when not overridden locally.
+1. Extract EVERY experimental `(peptide, condition)` combination performed in THIS paper—including negative/non-assembling controls (`type: "none"`). Do NOT extract prior-literature results merely cited from other papers (e.g., "recently it has been shown that ... [48]" or "as previously reported by ...").
+2. Extract ALL experimental entries and conditions reported anywhere in the prose/text and inline tables—even if the same peptide also appears in a figure or separate table (downstream deterministic deduplication merges overlaps automatically). NEVER skip prose-reported pH, concentration, solvent, temperature, stability, or negative-control conditions because a peptide is also shown in a figure or table.
+3. STABILITY, pH, TEMPERATURE & CONCENTRATION SWEEPS IN PROSE (CRITICAL):
+   - Always scan Stability Tests, pH-dependence, thermal-stability, and concentration-series paragraphs!
+   - When prose reports a stability/assembly range (e.g., "Fmoc-FF was stable at broad pH levels (3–12)"), emit entries capturing those tested conditions (when PeptideMiner protocol is active, follow its 6-point uniform sampling; otherwise emit at least the explicit tested boundary conditions such as `ph: 3.0` and `ph: 12.0`).
+   - When prose reports a stability or phase-transition threshold (e.g., "Fmoc-FG was not stable above pH 6.5" or "pH ) 6.5" where `)` is a PDF-garbled `=`), emit BOTH the assembled state at/below the threshold (e.g., `type: "hydrogel"`, `ph: 6.5`) AND a disassembled/non-assembling state above the threshold (`type: "none"`, e.g. at the higher tested pH or just above the threshold).
+4. Always use the uppercase 1-letter `sequence` and separate `n_terminal` / `c_terminal` caps from the Peptide Registry.
+5. Always populate `solution` with the solvent/buffer system (e.g., "DMSO/H2O", "PBS", "toluene") and set `volume_ratio` (e.g., `[1]` for neat single solvents, `[5, 95]` for mixtures). If a peptide is dissolved in a stock solvent (e.g., DMSO at 100 or 25 mg/ml) and diluted into water to a final concentration (e.g., 5 mg/ml), set `solution: "DMSO/H2O"` and derive the exact `volume_ratio` (`[5, 95]` for 100->5, `[20, 80]` for 25->5). NEVER treat encapsulated guest/cargo molecules (e.g., vitamin B12, riboflavin, hemin, insulin, dyes/drugs) as solvents or spawn separate rows for cargo encapsulation.
+6. If concentration is reported in `mM`, `uM`, `M`, or `wt%`, extract the numeric value in `peptide_concentration` AND set `peptide_concentration_unit` (e.g., `"mM"`, `"wt%"`). For narrow measurement tolerances (e.g., `20-30 min`, `pH 7.0-7.4`), record the midpoint.
+7. Carry over applicable `shared_conditions` (temperature, pH, incubation_period, linear_cyclic, peptide_conjugate_mixture, detection_method, preparation_protocol) when not overridden locally.
 {LOCATION_GROUNDING_RULES}
 """
 
@@ -118,6 +123,23 @@ FORMATTING RULES:
 - Do NOT repeat unchanged paper-wide defaults (`temperature`, `incubation_period`, `preparation_protocol`, `detection_method`) unless the figure or its caption overrides them.
 """
 
+FIGURE_DERENDER_SYSTEM_PROMPT = """
+You transcribe the data content of ONE scientific figure (and its caption) into a structured list,
+like converting a chart back into the table it was drawn from. Do NOT interpret chemistry yet.
+
+1. Classify the figure (`figure_kind`). For schemes, cartoons, structures or pure spectra with a
+   single sample, return the kind and an empty `points` list.
+2. Read both axis titles with units (`x_axis`, `y_axis`) and EVERY legend / colour / symbol entry
+   with its meaning (`legend`), including the entry for "no assembly" states (clear solution,
+   soluble, precipitate, empty/uncoloured cell, open symbol, ...).
+3. Emit ONE `points` entry per tested data point, grid cell, well, vial or labelled panel, going
+   row by row through the whole figure. In phase diagrams and well plates this explicitly
+   includes the cells WITHOUT assembly (uncoloured / unmarked / "solution" cells) — they are
+   tested conditions, not empty space. Read x and y from the axis ticks for every cell.
+4. Copy each point's `state` from the legend/caption wording. Never invent points that are not
+   drawn; if the axis is continuous (spectrum, rheology sweep of one sample), do not digitize it.
+"""
+
 REVIEWER_SYSTEM_PROMPT = """
 You are an independent scientific data verification auditor (CONSTRUCT-style Reviewer).
 You did NOT generate the candidate extraction. Your job is to critically audit the candidate peptide self-assembly entries against:
@@ -129,7 +151,9 @@ You did NOT generate the candidate extraction. Your job is to critically audit t
 AUDIT PROCEDURE (follow in order):
 Step 1 — Flag Specific Errors (`issues`):
 - Check for hallucinated sequences (e.g., prior-work peptides from Introduction, or broken labels left in `sequence`).
+- RESPECT PEPTIDE REGISTRY MAPPINGS FOR NON-CANONICAL RESIDUES (CRITICAL): If the Peptide Registry maps a modified or non-canonical amino acid derivative to a canonical 1-letter IUPAC code (e.g., `label='Fmoc-2-Nal' -> seq=F`, `label='Fmoc-FS(tBu)' -> seq=FS`, `ΔPhe -> F`), accept that registered `seq` as valid! NEVER flag an entry for matching its registered `seq`, NEVER ask to put non-IUPAC strings (like `'2-Nal'`) or arbitrary letters (like `'J'`) into `sequence`, and NEVER report a peptide in `missing_sequences` if its registered `seq` already appears in the candidate entries.
 - Inspect any attached table and figure images alongside the text and per-sequence summary to catch missed table rows, wrong solvent/concentration/phase cells, and missed or misread phase diagram points.
+- Check prose sections (especially Stability Tests, pH-dependence, thermal/concentration sweeps) for missed experimental conditions or negative (`none`) outcomes.
 - Check for misattributed conditions (wrong solvent, pH, temperature, concentration, or assembly `type`).
 - Check for missing/wrong `n_terminal` or `c_terminal` caps (e.g., paper states all peptides are C-terminally amidated `-NH2` or N-terminally `Fmoc`/`Ac` protected, yet entries leave them null or wrong).
 - Check for missing `solution`, `volume_ratio`, or `detection_method` values explicitly stated in the paper.
@@ -299,6 +323,7 @@ class EntityScoutAgent:
     def __init__(self, config: AgenticExtractionConfig):
         self.config = config
         self.controller = LLMController(
+            stage="scout",
             provider=config.scout_provider or config.provider,
             model_name=config.scout_model_name or config.model_name,
             structured_output=EntityRegistryResult,
@@ -346,6 +371,7 @@ class ProseExtractorAgent:
     def __init__(self, config: AgenticExtractionConfig):
         self.config = config
         self.controller = LLMController(
+            stage="prose",
             provider=config.provider,
             model_name=config.model_name,
             structured_output=PeptideExtractionResult,
@@ -373,19 +399,19 @@ class ProseExtractorAgent:
                 context=f"agentic prose extractor {filename}",
             )
 
-        has_visual_summary = bool(visual_entries_summary and visual_entries_summary.strip())
         if tables_extracted_separately:
             scope_note = (
-                "Tables were already extracted from images—extract ONLY additional prose-reported "
-                "entries/conditions that are NOT already covered in the Already Extracted Table/Figure Entries below."
-            )
-        elif has_visual_summary:
-            scope_note = (
-                "Figure entries were already extracted—extract ALL experimental entries from prose "
-                "and inline tables, avoiding duplicates of the Already Extracted Table/Figure Entries below."
+                "Standalone tables are being extracted separately from images—still extract ALL "
+                "experimental entries and conditions (including pH, concentration, solvent, "
+                "temperature, stability, and negative controls) reported anywhere in the prose "
+                "text and inline tables. Do NOT skip peptides mentioned in figures or tables; "
+                "downstream deduplication merges overlaps automatically."
             )
         else:
-            scope_note = "Extract ALL experimental entries reported anywhere in the text and inline tables."
+            scope_note = (
+                "Extract ALL experimental entries and conditions reported anywhere in the text "
+                "and inline tables (downstream deduplication merges any overlap with figures)."
+            )
 
         reg_summary = (
             format_entity_registry_summary(registry.peptides) if registry else "None provided."
@@ -395,16 +421,10 @@ class ProseExtractorAgent:
             if registry
             else "None provided."
         )
-        visual_block = (
-            f"Already Extracted Table/Figure Entries (do not duplicate):\n{visual_entries_summary}\n\n"
-            if has_visual_summary
-            else ""
-        )
         prompt_text = (
             f"{scope_note}\n\n"
             f"Peptide Registry:\n{reg_summary}\n\n"
             f"Paper-wide Shared Conditions:\n{shared_summary}\n\n"
-            f"{visual_block}"
             f"Paper Text:\n{paper_input}"
         )
         return retry_on_external_error(
@@ -424,6 +444,7 @@ class TableExtractorAgent:
     def __init__(self, config: AgenticExtractionConfig):
         self.config = config
         self.controller = LLMController(
+            stage="table",
             provider=config.table_provider or config.provider,
             model_name=config.table_model_name or config.model_name,
             structured_output=TableExtractionResult,
@@ -431,6 +452,7 @@ class TableExtractorAgent:
             base_url=config.base_url,
             stream=config.stream,
         )
+        self._glean_controller: LLMController | None = None
 
     def run(
         self,
@@ -440,6 +462,8 @@ class TableExtractorAgent:
         registry: EntityRegistryResult | None = None,
         table_context: str = "",
         filename: str = "paper.pdf",
+        instruction: str | None = None,
+        controller: LLMController | None = None,
     ) -> TableExtractionResult:
         reg_summary = (
             format_entity_registry_summary(registry.peptides) if registry else "None provided."
@@ -464,20 +488,73 @@ class TableExtractorAgent:
                     f"Table location ID: [{table_id}]\n"
                     f"{caption_text}\n"
                     f"{context_block}"
-                    "Extract EVERY row and EVERY tested cell from the attached table image. "
-                    "Always populate `solution` with the tested solvent/buffer name and `volume_ratio: [1]` for neat solvents."
+                    + (
+                        instruction
+                        or "Extract EVERY row and EVERY tested cell from the attached table image. "
+                        "Always populate `solution` with the tested solvent/buffer name and `volume_ratio: [1]` for neat solvents."
+                    )
                 ),
             },
             image_block,
         ]
         return retry_on_external_error(
-            self.controller.extract_peptides,
+            (controller or self.controller).extract_peptides,
             blocks,
             stream=self.config.stream,
             filename=filename,
             max_retries=self.config.max_retries,
             retry_delay=self.config.retry_delay,
             context=f"agentic table [{table_id}] {filename}",
+        )
+
+    def glean(
+        self,
+        previous: TableExtractionResult,
+        table_id: str,
+        caption_text: str,
+        image_block: dict[str, Any],
+        registry: EntityRegistryResult | None = None,
+        table_context: str = "",
+        filename: str = "paper.pdf",
+    ) -> TableExtractionResult:
+        """Gleaning pass: re-read the table and return ONLY rows/cells missing from ``previous``."""
+        if self._glean_controller is None:
+            self._glean_controller = LLMController(
+                stage="table_glean",
+                provider=self.config.table_provider or self.config.provider,
+                model_name=self.config.table_model_name or self.config.model_name,
+                structured_output=TableExtractionResult,
+                system_prompt=_with_peptideminer_addendum(SCOPED_TABLE_EXTRACTOR_SYSTEM_PROMPT, self.config),
+                base_url=self.config.base_url,
+                stream=self.config.stream,
+            )
+        lines = []
+        for row in previous.rows:
+            cells = ", ".join(
+                sorted({(c.solution or "?") for c in row.conditions})
+            )
+            lines.append(
+                f"- {row.n_terminal or ''}-{row.sequence}-{row.c_terminal or ''}: "
+                f"{len(row.conditions)} cell(s) [{cells}]"
+            )
+        already = "\n".join(lines) or "(nothing)"
+        instruction = (
+            "A previous pass over the attached table image already extracted these rows "
+            f"({len(previous.rows)} rows):\n{already}\n\n"
+            "Re-read the table image ROW BY ROW from top to bottom and compare with this list. "
+            "Return ONLY table rows (peptides) or tested cells that are MISSING from the list above, "
+            "using the same rules and schema. Do NOT repeat rows/cells that are already listed. "
+            "If nothing is missing, return `rows: []`."
+        )
+        return self.run(
+            table_id=table_id,
+            caption_text=caption_text,
+            image_block=image_block,
+            registry=registry,
+            table_context=table_context,
+            filename=filename,
+            instruction=instruction,
+            controller=self._glean_controller,
         )
 
 
@@ -487,12 +564,53 @@ class FigureExtractorAgent:
     def __init__(self, config: AgenticExtractionConfig):
         self.config = config
         self.controller = LLMController(
+            stage="figure",
             provider=config.figure_provider or config.table_provider or config.provider,
             model_name=config.figure_model_name or config.table_model_name or config.model_name,
             structured_output=TableExtractionResult,
             system_prompt=_with_peptideminer_addendum(SCOPED_FIGURE_EXTRACTOR_SYSTEM_PROMPT, config),
             base_url=config.base_url,
             stream=config.stream,
+        )
+        self._derender_controller: LLMController | None = None
+
+    def derender(
+        self,
+        figure_id: str,
+        caption_text: str,
+        image_block: dict[str, Any],
+        filename: str = "paper.pdf",
+    ) -> FigureTranscription:
+        """First pass of ``figure_derender``: transcribe every plotted point / grid cell."""
+        if self._derender_controller is None:
+            self._derender_controller = LLMController(
+                stage="figure_derender",
+                provider=self.config.figure_provider or self.config.table_provider or self.config.provider,
+                model_name=self.config.figure_model_name or self.config.table_model_name or self.config.model_name,
+                structured_output=FigureTranscription,
+                system_prompt=FIGURE_DERENDER_SYSTEM_PROMPT,
+                base_url=self.config.base_url,
+                stream=self.config.stream,
+            )
+        caption_block = caption_text.strip() if caption_text and caption_text.strip() else "(No caption provided)"
+        blocks = [
+            {
+                "type": "text",
+                "text": (
+                    f"Figure location ID: [{figure_id}]\nFigure Caption:\n{caption_block}\n\n"
+                    "Transcribe the attached figure."
+                ),
+            },
+            image_block,
+        ]
+        return retry_on_external_error(
+            self._derender_controller.extract_peptides,
+            blocks,
+            stream=self.config.stream,
+            filename=filename,
+            max_retries=self.config.max_retries,
+            retry_delay=self.config.retry_delay,
+            context=f"agentic figure derender [{figure_id}] {filename}",
         )
 
     def run(
@@ -503,6 +621,7 @@ class FigureExtractorAgent:
         registry: EntityRegistryResult | None = None,
         figure_context: str = "",
         filename: str = "paper.pdf",
+        transcription: FigureTranscription | None = None,
     ) -> TableExtractionResult:
         reg_summary = (
             format_entity_registry_summary(registry.peptides) if registry else "None provided."
@@ -535,6 +654,7 @@ class FigureExtractorAgent:
                     "characterization panels showing tested self-assembly states (including non-assembling 'none' points). "
                     "Return an empty rows list ONLY if neither the image nor its caption contains any experimental "
                     "self-assembly condition/outcome data."
+                    + format_figure_transcription(transcription)
                 ),
             },
             image_block,
@@ -548,6 +668,32 @@ class FigureExtractorAgent:
             retry_delay=self.config.retry_delay,
             context=f"agentic figure [{figure_id}] {filename}",
         )
+
+
+def format_figure_transcription(transcription: FigureTranscription | None) -> str:
+    """Prompt suffix with a first-pass figure transcription ('' when absent or empty)."""
+    if transcription is None or not transcription.points:
+        return ""
+    lines = []
+    for p in transcription.points:
+        parts = [
+            f"panel {p.panel}" if p.panel else None,
+            p.peptide_label,
+            f"x={p.x}" if p.x else None,
+            f"y={p.y}" if p.y else None,
+            p.other_conditions,
+        ]
+        lines.append("- " + "; ".join(x for x in parts if x) + f" -> {p.state}")
+    legend = "; ".join(transcription.legend) or "(none read)"
+    return (
+        "\n\nFIRST-PASS TRANSCRIPTION of this figure (verify against the image; it may contain mistakes):\n"
+        f"kind: {transcription.figure_kind}; x-axis: {transcription.x_axis or '-'}; "
+        f"y-axis: {transcription.y_axis or '-'}\nlegend: {legend}\n"
+        f"{len(transcription.points)} point(s):\n" + "\n".join(lines) + "\n"
+        "Emit one condition per transcribed point that is a tested experimental condition, mapping its "
+        "state to `type` — points whose state means no assembly (solution, soluble, precipitate, "
+        "empty/uncoloured cell) become `type: \"none\"`. Resolve peptide labels via the Peptide Registry."
+    )
 
 
 def _build_multimodal_visual_payload(
@@ -577,6 +723,7 @@ class ReviewerAgent:
     def __init__(self, config: AgenticExtractionConfig):
         self.config = config
         self.controller = LLMController(
+            stage="reviewer",
             provider=config.reviewer_provider or config.provider,
             model_name=config.reviewer_model_name or config.model_name,
             structured_output=ReviewerFeedback,
@@ -631,6 +778,7 @@ class RefinerAgent:
     def __init__(self, config: AgenticExtractionConfig):
         self.config = config
         self.controller = LLMController(
+            stage="refiner",
             provider=config.refiner_provider or config.provider,
             model_name=config.refiner_model_name or config.model_name,
             structured_output=RefinerPatchResult,

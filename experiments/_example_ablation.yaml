@@ -1,0 +1,10 @@
+# Example of an ablation: everything from agentic_baseline, reviewer/refiner switched off.
+# Unchanged stages (scout, prose, tables, figures) are served from the LLM cache, so this
+# costs nothing for those stages once agentic_baseline has run with the same repeat indices.
+# Files starting with "_" are examples; copy and rename to use.
+name: no_reviewer
+base: agentic_baseline
+hypothesis: The review/refine loop costs many calls; does it actually improve condition F1?
+extraction:
+  agentic_config:
+    enable_reviewer: false

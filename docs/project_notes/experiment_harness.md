@@ -1,0 +1,212 @@
+# Experiment Harness (`experiment_harness.md`)
+
+One command runs an experiment and adds it to a leaderboard; another compares two experiments down to individual golden rows. Diagrams are drawn only on request, using the existing `visualization.py`.
+
+Code: `src/peptide_extractor/experiments/` · Specs: `experiments/` · Outputs: `data/experiments/` · Tests: `tests/test_experiments.py`
+
+---
+
+## 1. Quick start
+
+```bash
+alias pe="uv run python -m peptide_extractor.cli"
+
+pe experiment run experiments/agentic_baseline.yaml          # extract + score (3 repeats per spec)
+pe experiment run experiments/agentic_baseline.yaml --corpus smoke2 --repeats 1   # 2-paper smoke check
+pe experiment list                                          # leaderboard
+pe experiment diff agentic_baseline no_reviewer             # metrics, per-paper, golden rows gained/lost
+pe experiment diff agentic_baseline no_reviewer --rows      # ... plus the individual rows
+pe experiment plot agentic_baseline no_reviewer             # existing diagrams, for these runs only
+pe experiment audit no_reviewer                             # LLM audit (reuses existing audits), then rescore
+pe experiment rescore no_reviewer                           # recompute metrics after changing scoring code
+```
+
+A selector is an experiment name (all finished repeats), `name#1` (one repeat) or a raw run id.
+
+---
+
+## 1b. Running it yourself (typical loop)
+
+Everything runs inside the `idp-dev` container from the project root; GROBID must be up (`localhost:8070`).
+
+1. **Write a spec** that inherits the current reference and changes one thing:
+   ```yaml
+   # experiments/my_change.yaml
+   name: my_change
+   base: baseline_v2            # current reference (no reviewer + crop fix)
+   hypothesis: what you expect to move, and where
+   extraction:
+     agentic_config:
+       figure_derender: true    # any AgenticExtractionConfig field
+   ```
+   For prompt/code changes there is nothing to put under `extraction:`; just give it a new name.
+2. **Smoke check** (2 papers, 1 repeat; files under `my_change@smoke2`, so it never mixes with real results):
+   `pe experiment run experiments/my_change.yaml --corpus smoke2 --repeats 1`
+3. **Iterate cheaply** with one repeat: `pe experiment run experiments/my_change.yaml --repeats 1`.
+   Only calls whose input changed hit the API; the rest come from the cache.
+4. **Before keeping a change**, run all 3 repeats (`pe experiment run experiments/my_change.yaml`;
+   repeats already done are not re-paid if you continue with `--start-repeat 1 --repeats 2`).
+5. **Compare**: `pe experiment diff baseline_v2 my_change`, then `--rows` or `--pmid 25391268` to see which golden rows moved.
+   Trust only differences not marked `~noise`, plus "golden rows gained/lost".
+6. **Plot** only if you need a figure: `pe experiment plot baseline_v2 my_change`.
+7. **Commit** the code once a change is kept, so later runs are no longer `*dirty`. Then add a row to section 10.
+
+Watch a run: `tail -f data/logs/experiments/<run_id>.log` (run id printed at start, also in `pe experiment list`).
+Code changes (not config) are always on for every later run; to compare against the old behaviour, rely on the
+stored runs of the reference experiment rather than re-running it.
+
+Cost and time per dev10 repeat at `gemini-3.5-flash-lite`: ≈ $0.45 and ≈ 4–5 min for a fully fresh run
+(table/figure calls run 4 at a time: `max_parallel_visual_calls`, set it to 1 in a spec if Gemini returns rate-limit errors);
+cached calls, cached GROBID parses and the skipped `delay_seconds` make a run where nothing changed take under a minute.
+
+Ready-made specs: `baseline_v2` (reference), `figure_derender` (two-step figure reading, not yet run),
+`table_glean` (measured: no effect), `no_reviewer`, `agentic_baseline`.
+
+---
+
+## 2. Why
+
+| Problem before | Now |
+| :--- | :--- |
+| A run was just a timestamp; its config lived in `journal.md` | `ExtractionRun` table stores spec, git commit, repeat, corpus, tokens, cost, metrics |
+| Every change re-paid every LLM call | Content-addressed LLM cache: only calls whose input changed are re-run |
+| Identical configs differ by ~5 pts (V3 rerun) | `repeats:`; `diff` shows mean (min–max) and marks changes inside that range as `~noise` |
+| Every benchmark redrew all diagrams | Text leaderboard/diff by default; `plot` on demand |
+| Metrics copied to the journal by hand | `data/experiments/results.csv` regenerated after every run |
+
+---
+
+## 3. Experiment specs (`experiments/*.yaml`)
+
+```yaml
+name: figure_derender_v1
+base: agentic_baseline       # inherit everything from experiments/agentic_baseline.yaml
+hypothesis: Reading the plot first raises none-recall on phase-diagram papers.
+corpus: dev10                # dev10 | pm_test23 | smoke2 | "pmid1,pmid2"
+repeats: 3
+cache: read_write            # read_write | refresh | off
+extraction:                  # passed straight to pipeline.run_peptide_extraction()
+  agentic_config:            # dict -> AgenticExtractionConfig (merged with provider/model above)
+    enable_reviewer: false
+benchmark:
+  apply_assumptions: true
+  synthetic_sampling: false
+  min_similarity: 0.1
+  audit: false               # true = run the LLM audit right after extraction
+```
+
+- `base:` is resolved from the same folder and merged deeply; `name`, `hypothesis` and `notes` are not inherited.
+- `spec_hash` covers everything that changes results (extraction, benchmark, corpus), not the name, hypothesis or repeat count.
+- Unknown keys are rejected, so typos fail loudly.
+- Files: `agentic_baseline.yaml` (current best setup), `_example_ablation.yaml` (template), `legacy_runs.yaml` (imported old runs), `prices.yaml` (USD per 1M tokens: **fill in** to get cost columns; tokens are recorded regardless).
+
+---
+
+## 4. LLM response cache
+
+- **Where:** `LLMController._invoke()` (all LLM calls already go through it). Outside an experiment the call is unchanged; there is no caching in normal pipeline use.
+- **Key:** provider, model, temperature, all messages (large base64 payloads hashed), output schema, and `sample_index` (= repeat index).
+  - Editing a prompt changes the key only for calls using that prompt.
+  - Repeat 0 and repeat 1 are different samples; re-running repeat 0 returns the same answers, so runs are reproducible even though Gemini is not deterministic.
+- **Effect on stages:** after changing only the figure prompt, scout/prose/table calls are cache hits; figure calls and everything downstream of them (reviewer/refiner) run again. No "run only stage X" plumbing is needed.
+- **Storage:** `data/cache/llm_cache.sqlite` (gitignored in the data submodule).
+- Hits still report their original token usage, so cost numbers mean "cost to produce this run".
+- To compare against a *fresh* sample of the same config, add repeats (`--start-repeat 3 --repeats 2`), or use `--cache refresh`.
+
+---
+
+## 5. Run registry: `ExtractionRun` table
+
+`run_identifier` (same id as `PeptideEntry.run_identifier`), `experiment_name`, `spec_hash`, `spec_json`, `repeat_index`, `corpus`, `pmids_json`, `git_sha`, `git_dirty` (uncommitted changes under `src/`; shown as `*dirty` in `list`), `is_legacy`, `status`, timestamps, `n_llm_calls`, `n_cache_hits`, `tokens_in/out`, `cost_usd`, `usage_json` (per stage: scout, prose, table, figure, reviewer, refiner, …), `metrics_json`, `failed_paper_ids_json`, `notes`.
+
+Migration: `alembic/versions/1c7f2de8f2b8_add_extraction_run_table.py`.
+
+---
+
+## 6. Outputs (`data/experiments/`)
+
+```
+data/experiments/
+├── results.csv                    # leaderboard, one row per run (regenerated from the table)
+├── _plots/<a>__vs__<b>_<ts>/      # only when `experiment plot` is used
+└── <experiment>/<run_id>/
+    ├── spec.yaml                  # resolved spec
+    ├── metrics.json               # all metrics + benchmark settings
+    ├── per_pmid.csv               # existing per-paper diagnostics
+    ├── rows.csv                   # every golden row (matched / missed) + every LLM-only row, with source
+    ├── report.txt                 # existing strict 1-to-1 report text
+    ├── usage.json                 # per-stage calls / tokens / cache hits
+    └── src.diff                   # only for *dirty runs: `git diff HEAD -- src` at run time
+```
+
+Per-run logs (INFO level, incl. raw LLM outputs) go to `data/logs/experiments/<run_id>.log` (gitignored).
+Running a spec with `--corpus X` different from the spec's own corpus files the runs under `<name>@X`
+so smoke checks never mix into the main experiment's statistics.
+
+### Metrics
+All scoring reuses `golden_benchmark.py` (strict 1-to-1, PeptideMiner protocol, per-paper). New:
+
+- **Source of each row** (`prose` / `table` / `figure`), from the LLM row's `evidence_span` tags. This gives `recall_from_<source>`, `precision_<source>` and `llm_rows_<source>`. Use these to see whether a figure change helps or just adds false positives.
+- **Audit-adjusted metrics** (`adj_*`) appear automatically when audits for the run already exist in the DB (no LLM cost). New audits only via `experiment audit` or `benchmark.audit: true`.
+- `match_golden_rows()` (new in `golden_benchmark.py`) is the matching step that `compare_runs()` now uses, so `rows.csv` and the headline numbers always agree.
+
+---
+
+## 7. Reading a diff
+
+```
+metric        agentic_baseline (n=3)   no_reviewer (n=3)     Δ
+Condition F1  56.1 (54.0–58.3)         55.4 (53.1–57.0)   -0.7  ~noise
+None R        76.0 (75.1–77.6)         81.2 (80.4–82.0)   +5.2  better
+...
+Papers (condition F1, |Δ|>2 pts): better 6 / worse 1 / same 3
+Golden rows gained (23): 19 none via figure, 4 assembling via table
+Golden rows lost   (5):  3 assembling via prose, 2 none via table
+```
+(Illustrative numbers.)
+
+- `~noise`: |Δ| is within the larger min–max range of either side.
+- With one run per side there is no noise estimate; `diff` says so.
+- A golden row counts as gained or lost when its match rate across repeats changes by ≥ 0.5.
+- Warnings are printed if the corpora or benchmark settings differ between the two sides.
+
+---
+
+## 8. Legacy runs
+
+`experiments/legacy_runs.yaml` lists runs named in the seminar notes (V0–V3, factored-normalized, GROBID-fix, Direct PDF, Agentic Hybrid). `register-legacy --from-file` re-scores their existing `PeptideEntry` rows with the **current** scoring code; no LLM calls. Numbers can differ slightly from the seminar notes for runs scored before later scoring changes (e.g. V1). V3 and the GROBID-fix run reproduce the notes exactly.
+
+---
+
+## 9. Plots
+
+`experiment plot A B [--ops ...] [--audit] [--baselines]` calls the existing `pipeline.run_visualization()` with `run_identifier=[0, *runs]`, the union of the runs' PMIDs and `run_labels` from experiment names. Any `VisualizationOperation` works. Default: `golden_benchmark_summary`, `per_paper_recall_grid`, `peptideminer_categorical_accuracy`. `--audit` overlays audit-adjusted scores from existing audits only.
+
+Pre-harness diagrams were moved to `data/archive/diagrams_legacy/`.
+
+---
+
+## 10. Experiment log
+
+| Experiment | What changed | Result (dev10, 3 repeats) |
+| :--- | :--- | :--- |
+| `agentic_baseline` | current agentic + hybrid setup | Cond F1 50.8 (47.1–53.2); None R 62.0 (49.1–69.0); $0.059/paper |
+| `no_reviewer` | `enable_reviewer: false` | Identical metrics (0 golden rows gained/lost); **−23% cost, −39% tokens** |
+| `no_reviewer_no_subsume` | what-if: sandbox subsumption patched out (scratch script) | Asm R +5.5, Cond P −5.7, Cond F1 −3.1 → subsumption is a net-positive precision trade |
+| `baseline_v2` | `no_reviewer` + multi-panel figure crop fix | Asm R +7.6, Cond F1 +1.3, recall via figure +3.6 (better); 25391268 F1 28.5→45.6; 12 golden rows gained, 0 lost; +1% cost. Still 0/40 `none` rows: the model now sees the phase diagram but only reports the assembling wells |
+| `table_glean` | `baseline_v2` + `table_gleaning_rounds: 1` | No measurable effect (0 golden rows gained/lost), +9% cost. Bad repeat of 20460796 only 123→137 `none` rows. Kept off by default |
+
+| `figure_derender` | `baseline_v2` + `figure_derender: true` | not run yet |
+
+Speed changes (no effect on results; same cache keys): table/figure calls of a paper run in parallel and are merged
+in input order; GROBID TEI is cached in the experiment cache (`text_cache` table); `delay_seconds` is skipped for
+papers that made no live LLM call.
+
+Noise: None R varies by 20 pts between identical repeats, almost entirely from one large screening table
+(20460796: 182 / 123 / 178 of 210 `none` rows matched; repeat 1 dropped ~8 whole peptide rows).
+
+## 11. Notes / next steps
+
+- Fill in `experiments/prices.yaml` to get cost per paper.
+- Planned corpus: `figure_negatives` (papers whose missed `none` rows come from figures), built from `rows.csv`.
+- Commit code changes before a run you want to keep, so `git_sha` identifies the code (`git_dirty` flags runs made with uncommitted `src/` changes).

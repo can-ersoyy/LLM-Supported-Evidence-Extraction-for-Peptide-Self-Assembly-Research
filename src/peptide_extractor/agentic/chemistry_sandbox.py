@@ -252,6 +252,15 @@ def _merge_two_entries(primary: PeptideLLMEntry, secondary: PeptideLLMEntry) -> 
     for key, s_val in s_data.items():
         if key == "evidence_span":
             continue
+        if key == "detection_method" and p_data.get(key) and s_val:
+            merged_methods = list(p_data[key])
+            seen = {m.strip().lower() for m in merged_methods if m and m.strip()}
+            for m in s_val:
+                if m and m.strip() and m.strip().lower() not in seen:
+                    merged_methods.append(m)
+                    seen.add(m.strip().lower())
+            p_data[key] = merged_methods
+            continue
         if p_data.get(key) is None and s_val is not None:
             p_data[key] = s_val
 
@@ -266,13 +275,19 @@ def _merge_two_entries(primary: PeptideLLMEntry, secondary: PeptideLLMEntry) -> 
     return PeptideLLMEntry(**p_data)
 
 
-def _dedup_key(entry: PeptideLLMEntry) -> tuple:
-    """Canonical deduplication key for cross-pass (prose + table) duplicate detection."""
-    sol = (entry.solution or "").strip().lower()
-    solv = (entry.solvent or "").strip().lower()
+def _entry_identity_and_conditions(entry: PeptideLLMEntry) -> tuple[tuple[str, str, str], tuple]:
+    """Split an entry into its normalized peptide identity and comparable condition tuple.
+
+    Redundant `solvent` values identical to `solution` are normalized to None so that
+    e.g. (solution='H2O', solvent='H2O') and (solution='H2O', solvent=None) match.
+    """
+    sol = (entry.solution or "").strip().lower() or None
+    solv_raw = (entry.solvent or "").strip().lower() or None
+    effective_solv = None if solv_raw == sol else solv_raw
     nt = (entry.n_terminal or "").strip().lower()
     ct = (entry.c_terminal or "").strip().lower()
-    etype = entry.type.value if hasattr(entry.type, "value") else (entry.type or "")
+    etype_raw = entry.type.value if hasattr(entry.type, "value") else (entry.type or "")
+    etype = etype_raw.strip().lower() or None
     vr = tuple(entry.volume_ratio) if entry.volume_ratio else None
     temp = round(entry.temperature, 1) if entry.temperature is not None else None
     ph = round(entry.ph, 2) if entry.ph is not None else None
@@ -281,18 +296,70 @@ def _dedup_key(entry: PeptideLLMEntry) -> tuple:
         if entry.peptide_concentration is not None
         else None
     )
-    return (
-        entry.sequence.strip().upper(),
-        nt,
-        ct,
-        etype.lower(),
-        sol,
-        solv,
-        vr,
-        temp,
-        ph,
-        conc,
-    )
+    identity = (entry.sequence.strip().upper(), nt, ct)
+    conditions = (etype, sol, effective_solv, vr, temp, ph, conc)
+    return identity, conditions
+
+
+def _dedup_key(entry: PeptideLLMEntry) -> tuple:
+    """Canonical deduplication key for cross-pass (prose + table/figure) duplicate detection."""
+    identity, conditions = _entry_identity_and_conditions(entry)
+    return identity + conditions
+
+
+def _conditions_subsume(strong: tuple, weak: tuple) -> bool:
+    """Return True if `strong` agrees with every populated field in `weak` and adds >= 1 field."""
+    strictly_more = False
+    for s_val, w_val in zip(strong, weak):
+        if w_val is not None:
+            if s_val != w_val:
+                return False
+        elif s_val is not None:
+            strictly_more = True
+    return strictly_more
+
+
+def _subsume_underspecified_entries(
+    entries: list[PeptideLLMEntry],
+) -> tuple[list[PeptideLLMEntry], int]:
+    """Drop cross-pass entries that are strictly less-specific subsets of richer entries.
+
+    Example: a figure caption yields (FF, Fmoc, Free, hydrogel, H2O, T=25, pH=None, conc=5.0)
+    while prose yields the exact same experiment with pH=7.0 (or conc=2.0). If a single
+    maximal richer entry subsumes the underspecified entry, non-condition metadata (evidence
+    tags, detection_method, preparation_protocol, etc.) is merged into it before dropping.
+    """
+    if len(entries) <= 1:
+        return entries, 0
+
+    parsed = [_entry_identity_and_conditions(e) for e in entries]
+    n = len(entries)
+    subsumers: list[list[int]] = [[] for _ in range(n)]
+
+    for i in range(n):
+        id_i, cond_i = parsed[i]
+        for j in range(n):
+            if i == j:
+                continue
+            id_j, cond_j = parsed[j]
+            if id_j == id_i and _conditions_subsume(cond_j, cond_i):
+                subsumers[i].append(j)
+
+    maximal_indices = {i for i in range(n) if not subsumers[i]}
+    updated = list(entries)
+    subsumed_count = 0
+
+    for i in range(n):
+        if i in maximal_indices:
+            continue
+        max_subs = [j for j in subsumers[i] if j in maximal_indices]
+        if len(max_subs) == 1:
+            target_idx = max_subs[0]
+            updated[target_idx] = _merge_two_entries(updated[target_idx], entries[i])
+        subsumed_count += 1
+
+    kept = [updated[i] for i in range(n) if i in maximal_indices]
+    return kept, subsumed_count
 
 
 _DETECTION_SCAN_PATTERNS: list[tuple[re.Pattern[str], str]] = [
@@ -421,7 +488,7 @@ _SOLUTION_COMPONENT_ALIASES: list[tuple[re.Pattern[str], str]] = [
     ),
     (
         re.compile(
-            r"^(?:(?:deionized|distilled|double[- ]distilled|milli-?q)\s+)?water$|^h2o$",
+            r"^(?:(?:ultra[- ]?pure|pure|deioni[sz]ed|distilled|double[- ]distilled|triple[- ]distilled|bidistilled|milli-?q|nanopure|dd|di|sterile)\s+)?water$|^h2o$",
             re.IGNORECASE,
         ),
         "H2O",
@@ -917,6 +984,8 @@ def sanitize_and_validate_entries(
             duplicates_merged += 1
 
     final_entries = list(deduped_map.values())
+    final_entries, subsumed_merged = _subsume_underspecified_entries(final_entries)
+    duplicates_merged += subsumed_merged
 
     # 6. Missing-Alias Recall Check
     if aliases:

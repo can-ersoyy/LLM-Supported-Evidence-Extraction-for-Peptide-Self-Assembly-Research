@@ -399,6 +399,7 @@ def run_factored_extraction(
 
     # Pass 1: Extract paper-wide experimental defaults + prose-only entries
     shared_controller = LLMController(
+        stage="pass1_shared",
         provider=provider,
         model_name=model_name,
         structured_output=PaperWideExtractionResult,
@@ -420,6 +421,7 @@ def run_factored_extraction(
 
     # Pass 2: Extract each table image independently with compact row-grouped schema
     table_controller = LLMController(
+        stage="table",
         provider=table_provider or provider,
         model_name=table_model_name or model_name,
         structured_output=TableExtractionResult,
@@ -457,6 +459,7 @@ def run_factored_extraction(
     # Pass 2B: Extract any cropped figure images (phase diagrams, sweeps, vial grids)
     if figure_items:
         figure_controller = LLMController(
+            stage="figure",
             provider=table_provider or provider,
             model_name=table_model_name or model_name,
             structured_output=TableExtractionResult,
@@ -561,6 +564,7 @@ def run_extraction(
     )
 
     model = LLMController(
+        stage="extraction",
         provider=provider,
         model_name=model_name,
         structured_output=PeptideExtractionResult,

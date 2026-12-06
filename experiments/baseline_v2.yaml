@@ -1,0 +1,7 @@
+# New reference point (06.12.2026): no reviewer/refiner (no measurable effect, -23% cost),
+# with the multi-panel figure crop fix in table_renderer.py (code change, always on).
+name: baseline_v2
+base: no_reviewer
+hypothesis: >
+  Same as no_reviewer plus the crop fix; 25391268 Fig. 1 now includes the phase-diagram panel,
+  which should recover some of its 40 golden `none` rows.

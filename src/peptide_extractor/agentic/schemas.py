@@ -231,6 +231,28 @@ class AgenticExtractionConfig(BaseModel):
         ),
     )
     max_refinement_rounds: int = Field(default=1, ge=0, le=3)
+    figure_derender: bool = Field(
+        default=False,
+        description=(
+            "Two-step figure extraction: first transcribe every plotted point / grid cell "
+            "(incl. empty, non-assembling ones) into a list, then extract rows from image + transcription."
+        ),
+    )
+    max_parallel_visual_calls: int = Field(
+        default=4,
+        ge=1,
+        le=16,
+        description="Table/figure calls of one paper run concurrently (results keep input order).",
+    )
+    table_gleaning_rounds: int = Field(
+        default=0,
+        ge=0,
+        le=3,
+        description=(
+            "Extra 'add only the rows you missed' passes per table (0 = off). Each pass re-sends "
+            "the table image with the list of peptides already extracted."
+        ),
+    )
     min_trust_score: float = Field(default=0.8, ge=0.0, le=1.0)
     stream: bool = False
     max_retries: int = 0
@@ -250,3 +272,29 @@ class AgenticExtractionTrace(BaseModel):
     result: PeptideExtractionResult = Field(
         default_factory=lambda: PeptideExtractionResult(entries=[])
     )
+
+
+class FigureDataPoint(BaseModel):
+    """One plotted point, grid cell, vial or labelled panel read off a figure."""
+
+    panel: str | None = None
+    peptide_label: str | None = Field(default=None, description="Peptide/compound as labelled in the figure.")
+    x: str | None = Field(default=None, description="x-axis / column value with unit, as read.")
+    y: str | None = Field(default=None, description="y-axis / row value with unit, as read.")
+    other_conditions: str | None = None
+    state: str = Field(
+        description="Observed state exactly as the legend/caption names it (e.g. 'clear solution', 'tubes', 'empty well')."
+    )
+
+
+class FigureTranscription(BaseModel):
+    """First pass of `figure_derender`: what the figure shows, before mapping to peptide rows."""
+
+    figure_kind: str = Field(
+        description="phase_diagram | grid_or_well_plate | sweep | curve | micrograph | spectrum | scheme | other"
+    )
+    x_axis: str | None = None
+    y_axis: str | None = None
+    legend: list[str] = Field(default_factory=list, description="Every legend/colour/symbol entry and its meaning.")
+    points: list[FigureDataPoint] = Field(default_factory=list)
+
