@@ -253,6 +253,17 @@ class AgenticExtractionConfig(BaseModel):
             "the table image with the list of peptides already extracted."
         ),
     )
+    table_split_parts: int = Field(
+        default=1,
+        ge=1,
+        le=4,
+        description=(
+            "Re-read large tables in N row-range parts (1 = off). Only tables whose first pass "
+            "returned >= table_split_min_cells cells are split; the split result replaces the first "
+            "pass if it has at least as many cells."
+        ),
+    )
+    table_split_min_cells: int = Field(default=60, ge=1)
     min_trust_score: float = Field(default=0.8, ge=0.0, le=1.0)
     stream: bool = False
     max_retries: int = 0

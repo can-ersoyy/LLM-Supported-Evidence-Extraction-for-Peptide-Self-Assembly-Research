@@ -1393,6 +1393,76 @@ def test_sandbox_merges_cosolvent_and_dispersion_medium_without_bogus_ratio():
     assert cleaned[2].volume_ratio == [1]
 
 
+def test_normalize_mixture_brings_mixtures_into_curated_form():
+    from peptide_extractor.agentic.chemistry_sandbox import normalize_mixture
+
+    # Hyphen/“and” mixtures, water last, ratio to percent and reordered with the components
+    assert normalize_mixture("water-ethanol", [1, 9]) == ("Ethanol/H2O", [90, 10], True)
+    assert normalize_mixture("water and ethanol mixture", [1, 9])[:2] == ("Ethanol/H2O", [90, 10])
+    assert normalize_mixture("acetonitrile-H2O", [1, 1])[:2] == ("Acetonitrile/H2O", [50, 50])
+    # Neat solvent written as 100 %
+    assert normalize_mixture("Methanol", [100])[:2] == ("Methanol", [1])
+    # Single organic solvent with a binary ratio -> aqueous co-solvent
+    assert normalize_mixture("Methanol", [50, 50])[:2] == ("Methanol/H2O", [50, 50])
+    # Already curated / not a mixture: untouched
+    assert normalize_mixture("DMSO/H2O", [5, 95]) == ("DMSO/H2O", [5, 95], False)
+    assert normalize_mixture("H2O", [1]) == ("H2O", [1], False)
+    assert normalize_mixture("tert-butanol", [1])[2] is False
+    assert normalize_mixture("H2O + NaCl", [1])[2] is False
+    # Non-integer percentages still sum to 100
+    sol, ratio, _ = normalize_mixture("DMSO/H2O", [1, 2])
+    assert sol == "DMSO/H2O" and sum(ratio) == 100 and ratio == [33, 67]
+
+
+def test_sandbox_normalizes_hyphenated_water_mixture():
+    raw = [
+        PeptideLLMEntry(
+            sequence="FF",
+            type=PeptideAssemblyType.FIBER,
+            solution="water-ethanol",
+            volume_ratio=[1, 9],
+        )
+    ]
+    cleaned, report = sanitize_and_validate_entries(raw, estimate_solvent_ph=False)
+    assert cleaned[0].solution == "Ethanol/H2O"
+    assert cleaned[0].volume_ratio == [90, 10]
+
+
+def _table_with(seqs: list[str], cells_per_row: int) -> TableExtractionResult:
+    return TableExtractionResult(
+        rows=[
+            CompactTableRow(
+                sequence=s,
+                conditions=[CompactTableCondition(solution=f"S{i}") for i in range(cells_per_row)],
+            )
+            for s in seqs
+        ]
+    )
+
+
+def test_split_large_table_rereads_big_tables_in_parts_and_keeps_better_result():
+    from peptide_extractor.agentic.orchestrator import _split_large_table
+
+    first = _table_with(["AAG", "GGG"], 40)  # 80 cells, rows missing
+    agent = MagicMock()
+    agent.run.side_effect = [_table_with(["AAG", "GGG"], 40), _table_with(["VVV", "AAA"], 40)]
+    out = _split_large_table(agent, first, 2, 60, table_id="table-0")
+    assert [r.sequence for r in out.rows] == ["AAG", "GGG", "VVV", "AAA"]
+    assert agent.run.call_count == 2
+    assert "part 2 of 2" in agent.run.call_args.kwargs["instruction"]
+
+    # Small table or splitting disabled: no extra calls
+    agent.reset_mock()
+    small = _table_with(["AAG"], 10)
+    assert _split_large_table(agent, small, 2, 60, table_id="t") is small
+    assert _split_large_table(agent, first, 1, 60, table_id="t") is first
+    agent.run.assert_not_called()
+
+    # Split that finds fewer cells than the first pass is discarded
+    agent.run.side_effect = [_table_with(["AAG"], 10), _table_with(["GGG"], 10)]
+    assert _split_large_table(agent, first, 2, 60, table_id="t") is first
+
+
 def test_expanded_mw_residues_and_caps():
     # Ornithine (O) and Norleucine (X)
     mw_ox = estimate_peptide_mw("OX")

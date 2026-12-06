@@ -134,7 +134,8 @@ Designed to prevent LLMs from truncating or dropping rows in large screening tab
 - **Entrypoint**: `run_agentic_extraction()` / `ExtractionOrchestrator` in `src/peptide_extractor/agentic/`.
 - **Workflow**: `EntityScoutAgent` (alias registry + shared defaults + attached chemical-structure scheme figures) → `ProseExtractorAgent`, per-table `TableExtractorAgent`, & per-figure `FigureExtractorAgent` (phase diagrams / parameter sweeps / gelation grids) → deterministic `chemistry_sandbox.py` (alias resolution, cap/cyclic splitting, `solvent → solution`, neat `volume_ratio=[1]`, MW `mg/ml` conversion, `25.0 °C` RT fallback, structural defaults, `detection_method` scan, deduplication) → bounded `ReviewerAgent` ↔ patch-based `RefinerAgent` loop.
 - **Protocol Modes**: Supports **Standard Grounded** (default), **Hybrid Grounded** (`hybrid_protocol=True` — canonical non-null `type`, `"Free"` termini, protecting-group vs `conjugate_partner` hygiene), and **PeptideMiner Paper Protocol** (`peptideminer_protocol=True` — Yang et al. p. 9 range/critical-value sampling + solvent pH estimation).
-- **Full Documentation**: See [agentic_extraction.md](agentic_extraction.md) for detailed agent roles, schemas, sandbox rules, and heterogeneous model configuration.
+- **Figure & table options**: `figure_derender` (transcribe every grid cell/point first, then extract) and `table_split_parts` (re-read large tables in row blocks) are on in the current best setup (`experiments/table_split.yaml`); the reviewer/refiner loop is off.
+- **Full Documentation**: See [agentic_extraction.md](agentic_extraction.md) (§0 is a plain-language guide to every feature and the current best setup) for detailed agent roles, schemas, sandbox rules, and heterogeneous model configuration.
 
 ### 3.3 `PeptideLLMEntry` & `EvidenceSpan` Schema (`db/peptide_entry.py`)
 

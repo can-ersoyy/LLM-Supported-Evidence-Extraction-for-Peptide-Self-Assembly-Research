@@ -33,7 +33,7 @@ Everything runs inside the `idp-dev` container from the project root; GROBID mus
    ```yaml
    # experiments/my_change.yaml
    name: my_change
-   base: baseline_v2            # current reference (no reviewer + crop fix)
+   base: table_split            # current reference (derender + table split, no reviewer)
    hypothesis: what you expect to move, and where
    extraction:
      agentic_config:
@@ -46,9 +46,9 @@ Everything runs inside the `idp-dev` container from the project root; GROBID mus
    Only calls whose input changed hit the API; the rest come from the cache.
 4. **Before keeping a change**, run all 3 repeats (`pe experiment run experiments/my_change.yaml`;
    repeats already done are not re-paid if you continue with `--start-repeat 1 --repeats 2`).
-5. **Compare**: `pe experiment diff baseline_v2 my_change`, then `--rows` or `--pmid 25391268` to see which golden rows moved.
+5. **Compare**: `pe experiment diff table_split my_change`, then `--rows` or `--pmid 25391268` to see which golden rows moved.
    Trust only differences not marked `~noise`, plus "golden rows gained/lost".
-6. **Plot** only if you need a figure: `pe experiment plot baseline_v2 my_change`.
+6. **Plot** only if you need a figure: `pe experiment plot table_split my_change`.
 7. **Commit** the code once a change is kept, so later runs are no longer `*dirty`. Then add a row to section 10.
 
 Watch a run: `tail -f data/logs/experiments/<run_id>.log` (run id printed at start, also in `pe experiment list`).
@@ -59,8 +59,11 @@ Cost and time per dev10 repeat at `gemini-3.5-flash-lite`: ≈ $0.45 and ≈ 4�
 (table/figure calls run 4 at a time: `max_parallel_visual_calls`, set it to 1 in a spec if Gemini returns rate-limit errors);
 cached calls, cached GROBID parses and the skipped `delay_seconds` make a run where nothing changed take under a minute.
 
-Ready-made specs: `baseline_v2` (reference), `figure_derender` (two-step figure reading, not yet run),
-`table_glean` (measured: no effect), `no_reviewer`, `agentic_baseline`.
+Ready-made specs (each inherits the previous via `base:`):
+`agentic_baseline` → `no_reviewer` → `baseline_v2` (+ crop fix) → `figure_derender` → `solvent_norm` →
+**`table_split` (current best setup, ≈ $0.066/paper)**. Side branches: `table_glean` (no effect),
+`figure_flash` (worse). What each feature does: [agentic_extraction.md §0](agentic_extraction.md#0-feature-guide--current-best-setup-06122026).
+For a new experiment, use `base: table_split`.
 
 ---
 
@@ -195,8 +198,10 @@ Pre-harness diagrams were moved to `data/archive/diagrams_legacy/`.
 | `no_reviewer_no_subsume` | what-if: sandbox subsumption patched out (scratch script) | Asm R +5.5, Cond P −5.7, Cond F1 −3.1 → subsumption is a net-positive precision trade |
 | `baseline_v2` | `no_reviewer` + multi-panel figure crop fix | Asm R +7.6, Cond F1 +1.3, recall via figure +3.6 (better); 25391268 F1 28.5→45.6; 12 golden rows gained, 0 lost; +1% cost. Still 0/40 `none` rows: the model now sees the phase diagram but only reports the assembling wells |
 | `table_glean` | `baseline_v2` + `table_gleaning_rounds: 1` | No measurable effect (0 golden rows gained/lost), +9% cost. Bad repeat of 20460796 only 123→137 `none` rows. Kept off by default |
-
-| `figure_derender` | `baseline_v2` + `figure_derender: true` | not run yet |
+| `figure_derender` | `baseline_v2` + `figure_derender: true` (2 repeats) | Recall via figure +8.7 (better), Asm R +7.4, None R +4.3, Cond F1 +1.9 (~noise), Cond P unchanged; 51 golden rows gained, 2 lost; +32% cost. 25391268 F1 45.6→68.5; 28589640 −4.6 |
+| `figure_flash` | `baseline_v2` + figure calls on `gemini-3.5-flash` (29303206 + 25391268 only, 2 repeats) | Worse: still 15 grid cells on 29303206, 59 golden rows lost; runaway-number outputs crashed 2 figure calls (now re-sampled via `retry_malformed_output`) |
+| `solvent_norm` | `figure_derender` + sandbox `normalize_mixture` (code, always on; LLM fully cached, $0) | No measurable effect: Cond P +1.0, 3 golden rows gained / 10 lost (matcher re-pairing). Kept for cleaner data, not for the score |
+| `table_split` | `solvent_norm` + `table_split_parts: 2` for tables with >= 60 cells (2 repeats) | Only 20460796 triggers it: None R 66.2 → 80.7 (dev10), Cond F1 54.6 → 57.7 with a tight range (57.1–58.3), Table recall +7.5; 88 golden rows gained / 11 lost; +10% cost |
 
 Speed changes (no effect on results; same cache keys): table/figure calls of a paper run in parallel and are merged
 in input order; GROBID TEI is cached in the experiment cache (`text_cache` table); `delay_seconds` is skipped for

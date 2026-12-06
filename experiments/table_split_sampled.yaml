@@ -1,0 +1,8 @@
+name: table_split_sampled
+base: table_split
+hypothesis: >
+  Same extraction as table_split (fully cached, $0); only scoring changes: PeptideMiner synthetic
+  sampling (6-point ranges, 0.8x/0.9x none + 1.1x/1.2x assembling around the critical
+  concentration). Golden contains such sampled rows, so recall should rise, precision fall.
+benchmark:
+  synthetic_sampling: true

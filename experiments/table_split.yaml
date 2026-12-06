@@ -1,0 +1,10 @@
+name: table_split
+base: solvent_norm
+hypothesis: >
+  Large screening tables (20460796: ~240 cells) lose or misread whole rows in one long response
+  (audit: wrong sequences like AAA; repeats differ by ~8 peptides). Re-reading tables with >= 60
+  cells in 2 row-range parts should make them complete and more stable.
+extraction:
+  agentic_config:
+    table_split_parts: 2
+    table_split_min_cells: 60

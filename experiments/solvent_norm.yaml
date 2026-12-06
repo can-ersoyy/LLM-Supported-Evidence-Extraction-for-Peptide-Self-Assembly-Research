@@ -1,0 +1,6 @@
+name: solvent_norm
+base: figure_derender
+hypothesis: >
+  Sandbox normalize_mixture (code change, always on): water-ethanol 1/9 -> Ethanol/H2O 90/10,
+  Methanol + 100 -> [1], Methanol + 50/50 -> Methanol/H2O. Rows that were an extra + a miss
+  only because of solvent spelling should match; all LLM calls come from the cache (no cost).

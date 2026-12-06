@@ -4,6 +4,60 @@ This document covers the dedicated multi-agent extraction architecture implement
 
 ---
 
+## 0. Feature Guide & Current Best Setup (06.12.2026)
+
+A plain-language map of every feature, in the order a paper flows through the pipeline. "Default" means the current best setup, `experiments/table_split.yaml` (≈ $0.066/paper on dev10 with `gemini-3.5-flash-lite`). Evidence comes from the experiment log in [experiment_harness.md](experiment_harness.md#10-experiment-log).
+
+> **Best setup in one line:** agentic + hybrid protocol on `flash-lite`, tables and figures sent as images, figures read in two steps (`figure_derender`), large tables re-read in halves (`table_split_parts: 2`), no reviewer, deterministic sandbox cleanup.
+
+### 0.1 Input preparation
+| Feature | What it does | Default |
+| :--- | :--- | :--- |
+| GROBID parsing | PDF → tree of sections/paragraphs/sentences with stable ids (`[sec-1/p-2/s-3]`); extracted rows cite these ids as evidence. | on |
+| `tables_as_images` | Tables are sent as cropped images instead of flattened text (text tables lost their structure). | on |
+| `images_as_images` | Figures are sent as cropped images. | on |
+| Multi-panel crop fix | For captions with (a), (b), … panels, the crop is grown upward to include all panels (GROBID boxes often cover only the last panel). Code, always on (`table_renderer._extend_multi_panel_figure_top`). | on |
+
+### 0.2 Agents (LLM calls)
+| Agent | What it does |
+| :--- | :--- |
+| Scout | Reads the text once; builds the peptide registry ("1a" = Boc-SVG-OBn, caps, topology) and paper-wide shared conditions. All other agents receive it. |
+| Prose | Extracts experiments described in the running text. |
+| Table | One call per table image; every row and every tested cell. |
+| Figure | One call per (non-scheme) figure image: phase diagrams, gelation grids, sweeps. |
+| Reviewer ↔ Refiner | Checks the rows and patches them. |
+
+| Flag | What it does | Default | Evidence |
+| :--- | :--- | :--- | :--- |
+| `figure_derender` | Two-step figure reading. Step 1 transcribes the figure into a list of every grid cell / plotted point (including empty "no assembly" cells) without interpretation (`FIGURE_DERENDER_SYSTEM_PROMPT` → `FigureTranscription`). Step 2 extracts rows from image + transcription. Stops the model from reading the first row of a grid and quitting. | **on** | dev10: recall via figure 19.6 → 28.3, 51 golden rows gained / 2 lost, +32% cost; 25391268 phase diagram finally yields `none` rows |
+| `table_split_parts` / `table_split_min_cells` | If a table's first read has ≥ `table_split_min_cells` (60) cells, it is re-read in N (2) row blocks ("extract only block k of N"), full image each time. Replaces the first read only if it finds at least as many cells (`orchestrator._split_large_table`). Long single responses drop or misread whole rows. | **on** (2 / 60) | Only 20460796 triggers it on dev10: None R 66.2 → 80.7, Cond F1 54.6 → 57.7, run-to-run spread much smaller, +10% cost |
+| `table_gleaning_rounds` | Extra "return only the rows you missed" pass per table. | off | No effect, +9% cost |
+| `figure_model_name` / `figure_provider` | Different model for figure calls only. | off | `gemini-3.5-flash` was worse (still read 15 grid cells; runaway-number outputs) |
+| `enable_reviewer` / `max_refinement_rounds` | Reviewer + patch-based refiner loop (Stage 4). | **off** | Identical results, −23% cost, −39% tokens |
+| `hybrid_protocol` | Prompt addendum + sandbox rules: non-null canonical `type`, `"Free"` termini, protecting group vs `conjugate_partner` hygiene. | on | Best earlier setup |
+| `peptideminer_protocol` | Reproduces Yang et al.'s curation rules (range/critical-value sampling, solvent pH). Only for apples-to-apples comparison with their paper. | off | |
+
+### 0.3 Chemistry sandbox (deterministic, no LLM cost)
+Alias resolution ("1a" → sequence) · sequence/cap splitting (`Fmoc-FF-OH` → `FF` + caps, 3-letter → 1-letter, `cyclo(...)`) · unit conversion to mg/ml via molecular weight · defaults (25 °C, ratio `[1]` for neat solvents, pH from solvent) · **mixture normalization** (`water-ethanol 1/9` → `Ethanol/H2O 90/10`; no score effect, cleaner data) · paper-wide detection-method scan · deduplication and **subsumption** (an under-specified row is absorbed into a richer row of the same peptide; trades ≈ 5 pts recall for precision, net positive). Details in [§4](#4-deterministic-chemistry-sandbox-chemistry_sandboxpy).
+
+### 0.4 Robustness & speed
+| Feature | What it does |
+| :--- | :--- |
+| `max_retries` + malformed-output retry | Retries transient API errors; table/figure calls also re-sample degenerate outputs (unparseable JSON, schema failures, runaway numbers with thousands of digits) instead of silently skipping the figure (`utils.retry_on_external_error(..., retry_malformed_output=True)`). |
+| `max_parallel_visual_calls` (4) | Table/figure calls of one paper run in parallel; results are merged in input order (no effect on results). |
+
+### 0.5 Benchmark-side settings (scoring only)
+| Setting | What it does | Default |
+| :--- | :--- | :--- |
+| `apply_assumptions` | Applies the same defaults (25 °C, Free caps, …) to golden and LLM rows before comparing. | on |
+| `synthetic_sampling` | Scores PeptideMiner-style with sampled range rows. | off |
+| Audit-adjusted scores | Uses LLM-judge verdicts (`experiment audit`) to correct golden errors. The judge (`flash-lite`) is itself noisy, e.g. it calls insoluble → `none` "hallucinated". | when audits exist |
+
+### 0.6 Cost breakdown (best setup, dev10, per 10 papers)
+Figure extraction 35% · figure derender 23% · prose 19% · tables 14% · scout 9% → ≈ $0.066/paper. Output tokens dominate (≈ 8× the input price).
+
+---
+
 ## 1. Package Layout
 
 | File | Responsibility |
@@ -98,6 +152,7 @@ Runs after Stage 2 (and after every Stage 4 patch) at **zero LLM token cost**:
    - Converts 3-letter (`Ser-Val-Gly`, `ΔPhe`) or hyphenated 1-letter (`K-L-V-F-F`) sequences into uppercase 1-letter IUPAC codes.
 3. **Solvent, Terminal & Ratio Normalization**:
    - Mirrors `solvent` into `solution` whenever `solution` is null/empty and canonicalizes solution/terminal cap strings (`canonicalize_solution`, `normalize_terminal_cap`).
+   - Brings mixtures into the curated form (`normalize_mixture`): `water-ethanol` / `water and ethanol mixture` → `Ethanol/H2O` (aqueous component last, ratio reordered with it), ratios rescaled to percent (`1/9` → `10/90`), neat solvent with ratio `100` → `[1]`, single organic solvent with a two-part ratio → `<solvent>/H2O`. Hyphens only split when one side is water; `+`, `,`, `;` are not split (additives such as `H2O + NaCl`).
    - Defaults `volume_ratio = [1]` for neat single-component solvents.
 4. **Structural Field Defaults & Opt-In Hybrid Hygiene**:
    - Sets `linear_cyclic = "linear"` if still null after registry inheritance, and `peptide_conjugate_mixture = "conjugate"` (if `conjugate_partner` is set) or `"peptide"`.
@@ -106,7 +161,7 @@ Runs after Stage 2 (and after every Stage 4 patch) at **zero LLM token cost**:
    - Deterministically converts `M`/`mM`/`µM`/`nM`/`wt%`/`% w/v` concentrations into `mg/ml` using residue masses + N-/C-terminal cap mass deltas.
 6. **Temperature & Opt-In Solvent pH Fallbacks**:
    - `default_room_temperature=True`: fills omitted `temperature` with `25.0 °C`.
-   - `estimate_solvent_ph=True` (opt-in; auto-enabled by `peptideminer_protocol=True`): estimates omitted `ph` via `estimate_ph_from_solution()` (`PBS`/`Tris`/`HEPES` → `7.4`, `Methanol/H2O` → `8.3`, `H2O`/neutral → `7.0`, `acetic acid`/`GdL` → `4.0`, `NaOH` → `11.0`).
+   - `estimate_solvent_ph=True` (default; also implied by `peptideminer_protocol=True`): estimates omitted `ph` via `estimate_ph_from_solution()` (`PBS`/`Tris`/`HEPES` → `7.4`, `Methanol/H2O` → `8.3`, `H2O`/neutral → `7.0`, `acetic acid`/`GdL` → `4.0`, `NaOH` → `11.0`).
 7. **Paper-Wide Detection Method Supplementation (`extract_paper_detection_methods`)**:
    - Regex-scans the paper text for canonical techniques (`Vial Inversion`, `TEM`, `Cryo-EM`, `SEM`, `AFM`, `CD`, `FTIR`, `NMR`, `XRD`, `DLS`, `UV-Vis`, `Fluorescence`, `Rheology`, `Optical Microscopy`, `Confocal Microscopy`, `ThT`, `Congo Red`, `Raman`, `Turbidity`) and unions missing techniques into entries.
 8. **Physical & IUPAC Validation**:
@@ -148,14 +203,19 @@ All three modes share the exact same 6-agent architecture and deterministic sand
 | `enable_figure_extraction` | `True` | Toggle Stage 2C Figure Extractor for phase diagrams & gelation grids. |
 | `attach_schemes_to_scout` | `True` | Route chemical structure / synthesis scheme figures to `EntityScoutAgent`. |
 | `enable_chemistry_sandbox` | `True` | Toggle Stage 3 Deterministic Chemistry Sandbox. |
-| `enable_reviewer` | `True` | Toggle Stage 4 Review → Refine loop. |
+| `enable_reviewer` | `True` | Toggle Stage 4 Review → Refine loop (`false` in the best setup: no measurable effect). |
 | `default_room_temperature` | `True` | Fill omitted `temperature` with `25.0 °C` in the sandbox. |
-| `estimate_solvent_ph` | `False` | Fill omitted `ph` from solvent/buffer defaults (auto-enabled by `peptideminer_protocol=True`). |
+| `estimate_solvent_ph` | `True` | Fill omitted `ph` from solvent/buffer defaults. |
+| `strict_terminal_and_conjugate_hygiene` | `True` | `"Free"` terminal defaults and protecting-group vs `conjugate_partner` hygiene in the sandbox. |
+| `figure_derender` | `False` | Two-step figure reading: transcribe every point/grid cell first, then extract (on in the best setup). |
+| `table_split_parts` / `table_split_min_cells` | `1` / `60` | Re-read tables with ≥ `min_cells` cells in N row blocks (`2` in the best setup; `1` = off). |
+| `table_gleaning_rounds` | `0` | Extra "missing rows only" passes per table (no measurable effect). |
+| `max_parallel_visual_calls` | `4` | Concurrent table/figure calls per paper (results keep input order). |
 | `peptideminer_protocol` | `False` | Opt-in Yang et al. p. 9 range/critical-value sampling + solvent pH mode. |
 | `hybrid_protocol` | `False` | Opt-in grounded mode with canonical `type`, `"Free"` termini, and conjugate hygiene. |
 | `max_refinement_rounds` | `1` | Maximum patch rounds (`0`–`3`). |
 | `min_trust_score` | `0.8` | Minimum Reviewer `trust_score` required to skip refinement. |
-| `max_retries` / `retry_delay` | `0` / `2.0` | External API retry configuration per agent call. |
+| `max_retries` / `retry_delay` | `0` / `2.0` | Retry configuration per agent call: transient API errors, plus malformed/degenerate outputs for table and figure calls. |
 
 ### 6.2 Pipeline Wrapper (`pipeline.py`)
 

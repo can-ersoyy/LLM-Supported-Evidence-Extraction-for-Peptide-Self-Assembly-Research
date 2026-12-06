@@ -264,6 +264,26 @@ def is_external_api_error(exc: BaseException) -> bool:
     return any(marker in msg for marker in _TRANSIENT_ERROR_MARKERS)
 
 
+def is_malformed_output_error(exc: BaseException) -> bool:
+    """Return True if ``exc`` comes from a degenerate/unparseable LLM response.
+
+    Such responses are sampling accidents (e.g. a runaway number with thousands of
+    digits that trips Python's int-string limit), so re-sampling the same call can succeed.
+    """
+    from pydantic import ValidationError
+
+    try:
+        from langchain_core.exceptions import OutputParserException
+
+        if isinstance(exc, OutputParserException):
+            return True
+    except ImportError:
+        pass
+    if isinstance(exc, ValidationError):
+        return True
+    return isinstance(exc, ValueError) and "integer string conversion" in str(exc)
+
+
 def retry_on_external_error(
     fn: Callable[..., T],
     *args,
@@ -271,9 +291,14 @@ def retry_on_external_error(
     retry_delay: float = 2.0,
     backoff_factor: float = 2.0,
     context: str = "",
+    retry_malformed_output: bool = False,
     **kwargs,
 ) -> T:
-    """Execute ``fn(*args, **kwargs)``, retrying only on transient external API errors."""
+    """Execute ``fn(*args, **kwargs)``, retrying on transient external API errors.
+
+    With ``retry_malformed_output=True`` degenerate LLM responses
+    (see :func:`is_malformed_output_error`) are re-sampled as well.
+    """
     if max_retries <= 0:
         return fn(*args, **kwargs)
 
@@ -282,13 +307,15 @@ def retry_on_external_error(
         try:
             return fn(*args, **kwargs)
         except Exception as exc:
-            if attempt >= max_retries or not is_external_api_error(exc):
+            malformed = retry_malformed_output and is_malformed_output_error(exc)
+            if attempt >= max_retries or not (malformed or is_external_api_error(exc)):
                 raise
             sleep_seconds = retry_delay * (backoff_factor**attempt)
             ctx_label = f" ({context})" if context else ""
+            kind = "Malformed LLM output" if malformed else "External API error"
             logger.warning(
-                f"External API error{ctx_label} on attempt {attempt + 1}/{max_retries + 1}: "
-                f"{exc}. Retrying in {sleep_seconds:.1f}s..."
+                f"{kind}{ctx_label} on attempt {attempt + 1}/{max_retries + 1}: "
+                f"{str(exc)[:300]}. Retrying in {sleep_seconds:.1f}s..."
             )
             time.sleep(sleep_seconds)
             attempt += 1

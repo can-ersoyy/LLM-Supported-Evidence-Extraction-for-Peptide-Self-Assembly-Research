@@ -505,6 +505,7 @@ class TableExtractorAgent:
             max_retries=self.config.max_retries,
             retry_delay=self.config.retry_delay,
             context=f"agentic table [{table_id}] {filename}",
+            retry_malformed_output=True,
         )
 
     def glean(
@@ -611,6 +612,7 @@ class FigureExtractorAgent:
             max_retries=self.config.max_retries,
             retry_delay=self.config.retry_delay,
             context=f"agentic figure derender [{figure_id}] {filename}",
+            retry_malformed_output=True,
         )
 
     def run(
@@ -667,6 +669,7 @@ class FigureExtractorAgent:
             max_retries=self.config.max_retries,
             retry_delay=self.config.retry_delay,
             context=f"agentic figure [{figure_id}] {filename}",
+            retry_malformed_output=True,
         )
 
 

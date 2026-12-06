@@ -1,0 +1,11 @@
+name: figure_flash
+base: baseline_v2
+hypothesis: >
+  Dense grid/phase-diagram figures are read incompletely by flash-lite (29303206 solvent grid:
+  15-22 of ~64 cells in 19/20 samples). A stronger model for figure calls only should read
+  more cells; scout/prose/table calls stay on flash-lite (and stay cached).
+notes: Only figure calls switch model (~6-7 calls per paper).
+extraction:
+  agentic_config:
+    figure_provider: google
+    figure_model_name: gemini-3.5-flash

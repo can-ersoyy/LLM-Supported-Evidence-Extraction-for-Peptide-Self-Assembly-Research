@@ -535,6 +535,52 @@ def test_retry_on_external_error_retries_transient_but_not_schema(monkeypatch):
     assert schema_calls["count"] == 1
 
 
+def test_retry_malformed_output_resamples_degenerate_responses(monkeypatch):
+    from peptide_extractor.utils import is_malformed_output_error, retry_on_external_error
+
+    monkeypatch.setattr("peptide_extractor.utils.time.sleep", lambda _: None)
+    runaway = ValueError(
+        "Exceeds the limit (4300) for integer string conversion: value has 4363 digits"
+    )
+    assert is_malformed_output_error(runaway) is True
+    assert is_malformed_output_error(ValueError("bad local input")) is False
+
+    calls = {"count": 0}
+
+    def degenerate_then_ok():
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise runaway
+        return "ok"
+
+    # Off by default: a degenerate response is raised at once, as before.
+    with pytest.raises(ValueError):
+        retry_on_external_error(degenerate_then_ok, max_retries=2, retry_delay=0.01)
+    assert calls["count"] == 1
+
+    calls["count"] = 0
+    assert (
+        retry_on_external_error(
+            degenerate_then_ok, max_retries=2, retry_delay=0.01, retry_malformed_output=True
+        )
+        == "ok"
+    )
+    assert calls["count"] == 2
+
+    # Local programming errors stay non-retryable even with the flag.
+    other = {"count": 0}
+
+    def local_bug():
+        other["count"] += 1
+        raise ValueError("bad local input")
+
+    with pytest.raises(ValueError):
+        retry_on_external_error(
+            local_bug, max_retries=2, retry_delay=0.01, retry_malformed_output=True
+        )
+    assert other["count"] == 1
+
+
 def test_run_evaluation_retries_external_errors_only(memory_db, tmp_path, monkeypatch):
     from pydantic import BaseModel, ValidationError
     from peptide_extractor.db.peptide_entry import PeptideEntry

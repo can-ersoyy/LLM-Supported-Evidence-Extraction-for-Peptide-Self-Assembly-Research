@@ -558,6 +558,82 @@ def extract_paper_detection_methods(source_text: str) -> list[str]:
     return found
 
 
+_WATER_TOKENS = {
+    "water",
+    "h2o",
+    "di water",
+    "deionized water",
+    "distilled water",
+    "milli-q water",
+    "ultrapure water",
+}
+_AQUEOUS_COMPONENTS = {"H2O", "PBS"}
+# "+", "," and ";" usually introduce additives (H2O + NaCl), not co-solvents: not split.
+_STRONG_MIX_SPLIT_RE = re.compile(r"\s*(?:/|:|\band\b)\s*", re.IGNORECASE)
+_MIX_SUFFIX_RE = re.compile(r"\s+(?:mixtures?|solutions?|co-?solvent)\s*$", re.IGNORECASE)
+
+
+def _canonical_mixture_component(part: str) -> str:
+    if part.strip().lower() in _WATER_TOKENS:
+        return "H2O"
+    canon = canonicalize_solution(part) or part.strip()
+    if canon.isalpha() and canon.islower():
+        canon = canon.capitalize()
+    return canon
+
+
+def normalize_mixture(
+    solution: str | None, volume_ratio: list[int] | None
+) -> tuple[str | None, list[int] | None, bool]:
+    """Bring a solvent mixture into the curated `A/H2O` + percent-ratio form.
+
+    - `water-ethanol`, `acetonitrile-H2O`, `water and ethanol mixture` -> `Ethanol/H2O`
+      (a hyphen only splits when one side is water, so `tert-butanol` stays intact)
+    - aqueous component (H2O/PBS) last, ratio reordered with it
+    - ratios rescaled to percent when they do not sum to 100 (`1/9` -> `10/90`)
+    - neat solvent with ratio `100` -> `[1]`
+    - single organic solvent with a two-part ratio -> `<solvent>/H2O`
+
+    Returns ``(solution, volume_ratio, changed)``.
+    """
+    if not solution or not solution.strip():
+        return solution, volume_ratio, False
+    raw = _MIX_SUFFIX_RE.sub("", solution.strip())
+    parts = [p for p in _STRONG_MIX_SPLIT_RE.split(raw) if p.strip()]
+    if len(parts) == 1 and "-" in raw:
+        halves = [h.strip() for h in raw.split("-")]
+        if len(halves) == 2 and all(halves) and any(
+            h.lower() in _WATER_TOKENS for h in halves
+        ):
+            parts = halves
+    if len(parts) > 3:
+        return solution, volume_ratio, False
+
+    comps = [_canonical_mixture_component(p) for p in parts]
+    ratio = list(volume_ratio) if volume_ratio else None
+
+    if len(comps) == 1:
+        if ratio == [100]:
+            ratio = [1]
+        elif ratio and len(ratio) == 2 and comps[0] not in _AQUEOUS_COMPONENTS:
+            comps = [comps[0], "H2O"]
+    if len(comps) == 2 and comps[0] in _AQUEOUS_COMPONENTS and comps[1] not in _AQUEOUS_COMPONENTS:
+        comps = [comps[1], comps[0]]
+        if ratio and len(ratio) == 2:
+            ratio = [ratio[1], ratio[0]]
+    if ratio and len(ratio) == len(comps) > 1 and all(r >= 0 for r in ratio):
+        total = sum(ratio)
+        if total > 0 and total != 100:
+            scaled = [round(r * 100 / total) for r in ratio]
+            scaled[-1] = 100 - sum(scaled[:-1])
+            ratio = scaled
+
+    # A single solvent keeps its original spelling (canonicalize_solution already ran upstream).
+    new_solution = "/".join(comps) if len(comps) > 1 else solution
+    changed = new_solution != solution or ratio != volume_ratio
+    return new_solution, ratio, changed
+
+
 def _is_single_neat_solvent(solution: str) -> bool:
     """Return True if solution appears to be a neat single-component solvent (ratio '1')."""
     cleaned = solution.strip()
@@ -747,6 +823,27 @@ def sanitize_and_validate_entries(
                 if canon_t != t_val:
                     data[term_field] = canon_t
                     auto_fixes += 1
+
+        # 2b'. Curated mixture form: `Ethanol/H2O` + percent ratio (water-ethanol 1/9 -> 10/90)
+        if sol_val:
+            new_sol, new_ratio, mix_changed = normalize_mixture(sol_val, data.get("volume_ratio"))
+            if mix_changed:
+                issues.append(
+                    ValidationIssue(
+                        entry_index=idx,
+                        field="solution",
+                        severity="info",
+                        message=(
+                            f"Normalized mixture '{sol_val}' {data.get('volume_ratio')} -> "
+                            f"'{new_sol}' {new_ratio}."
+                        ),
+                        auto_fixed=True,
+                    )
+                )
+                data["solution"] = new_sol
+                data["volume_ratio"] = new_ratio
+                sol_val = new_sol or ""
+                auto_fixes += 1
 
         # 2c. Default volume_ratio = [1] for neat single-component solvents
         if sol_val and not data.get("volume_ratio") and _is_single_neat_solvent(sol_val):

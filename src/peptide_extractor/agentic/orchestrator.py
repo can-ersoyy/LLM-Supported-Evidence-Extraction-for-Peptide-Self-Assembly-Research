@@ -64,6 +64,56 @@ def _extract_table_context(
     return snippet[:1500]
 
 
+def _count_table_cells(table_res: Any) -> int:
+    return sum(len(row.conditions) for row in table_res.rows)
+
+
+def _split_large_table(
+    table_agent: TableExtractorAgent,
+    table_res: Any,
+    parts: int,
+    min_cells: int,
+    **run_kwargs: Any,
+) -> Any:
+    """Re-read a large table in ``parts`` row ranges so no single response has to list every cell.
+
+    One long response tends to drop or misread whole rows of big screening tables; each part
+    call sees the full image (headers included) but only lists its own rows. The split result
+    replaces ``table_res`` only if it covers at least as many cells; otherwise the first pass
+    is kept. Overlapping rows at part borders are merged later by the sandbox deduplication.
+    """
+    first_cells = _count_table_cells(table_res)
+    if parts <= 1 or first_cells < min_cells:
+        return table_res
+    table_id = run_kwargs.get("table_id")
+    rows: list[Any] = []
+    for k in range(1, parts + 1):
+        instruction = (
+            f"This table is large, so it is read in {parts} parts. Extract ONLY the table rows in "
+            f"part {k} of {parts}: divide the table body into {parts} consecutive blocks of rows "
+            f"from top to bottom and take block {k}. For every row in this block extract EVERY "
+            "tested cell, using the column headers at the top of the table and the legend/"
+            "footnotes for all rows. Always populate `solution` with the tested solvent/buffer "
+            "name and `volume_ratio: [1]` for neat solvents."
+        )
+        try:
+            part_res = table_agent.run(**run_kwargs, instruction=instruction)
+        except Exception as exc:
+            logger.warning(
+                f"[Orchestrator] Table split part {k}/{parts} failed for [{table_id}] "
+                f"(keeping first pass): {type(exc).__name__}: {str(exc)[:200]}"
+            )
+            return table_res
+        rows.extend(part_res.rows)
+    split_res = table_res.model_copy(update={"rows": rows})
+    split_cells = _count_table_cells(split_res)
+    logger.info(
+        f"[Orchestrator] Table [{table_id}] split into {parts} parts: "
+        f"{first_cells} -> {split_cells} cells"
+    )
+    return split_res if split_cells >= first_cells else table_res
+
+
 def apply_refiner_patch(
     entries: Sequence[PeptideLLMEntry], patch: RefinerPatchResult
 ) -> list[PeptideLLMEntry]:
@@ -200,6 +250,18 @@ class ExtractionOrchestrator:
                     f"{type(exc).__name__}: {str(exc)[:200]}"
                 )
                 return None
+            table_res = _split_large_table(
+                table_agent,
+                table_res,
+                self.config.table_split_parts,
+                self.config.table_split_min_cells,
+                table_id=table_id,
+                caption_text=caption_text,
+                image_block=image_block,
+                registry=registry,
+                table_context=table_ctx,
+                filename=filename,
+            )
             for glean_round in range(self.config.table_gleaning_rounds):
                 try:
                     gleaned = table_agent.glean(
