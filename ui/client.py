@@ -64,12 +64,18 @@ class PipelineClient:
             return backend.sync_db_from_azure(force=force)
         return {"status": "skipped", "reason": "Handled by remote server"}
 
+    def get_table_schema(self, table_name: str) -> Dict[str, Any]:
+        if self.mode == "local":
+            return backend.get_table_schema(table_name)
+        return self._request("GET", f"/db/schema/{table_name}").json()
+
     def query_records(
         self,
         table_name: str,
         limit: int = 100,
         offset: int = 0,
         filters: Optional[Dict[str, Any]] = None,
+        search_filters: Optional[Dict[str, Any]] = None,
         db_path: Optional[str] = None,
     ) -> Dict[str, Any]:
         if self.mode == "local":
@@ -78,12 +84,18 @@ class PipelineClient:
                 limit=limit,
                 offset=offset,
                 filters=filters,
+                search_filters=search_filters,
                 db_path=db_path,
             )
         return self._request(
             "POST",
             f"/db/records/{table_name}",
-            json={"limit": limit, "offset": offset, "filters": filters or {}},
+            json={
+                "limit": limit,
+                "offset": offset,
+                "filters": filters or {},
+                "search_filters": search_filters or {},
+            },
         ).json()
 
     def search_peptides(
@@ -104,7 +116,12 @@ class PipelineClient:
         query: Optional[str] = None,
         status: Optional[str] = None,
         dataset_subset: Optional[str] = None,
+        provider: Optional[str] = None,
+        is_open_access: Optional[bool] = None,
+        source_databases: Optional[str] = None,
+        run_identifier: Optional[int] = None,
         limit: int = 100,
+        offset: int = 0,
         db_path: Optional[str] = None,
     ) -> Dict[str, Any]:
         if self.mode == "local":
@@ -112,7 +129,12 @@ class PipelineClient:
                 query=query,
                 status=status,
                 dataset_subset=dataset_subset,
+                provider=provider,
+                is_open_access=is_open_access,
+                source_databases=source_databases,
+                run_identifier=run_identifier,
                 limit=limit,
+                offset=offset,
                 db_path=db_path,
             )
         return self._request(
@@ -122,7 +144,12 @@ class PipelineClient:
                 "query": query,
                 "status": status,
                 "dataset_subset": dataset_subset,
+                "provider": provider,
+                "is_open_access": is_open_access,
+                "source_databases": source_databases,
+                "run_identifier": run_identifier,
                 "limit": limit,
+                "offset": offset,
             },
         ).json()
 

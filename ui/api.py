@@ -9,6 +9,11 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, 
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
+from peptide_extractor.schemas import (
+    ConditionPhaseRequest,
+    PaperSearchRequest,
+    PeptideSearchRequest,
+)
 from ui import backend
 
 app = FastAPI(
@@ -41,6 +46,7 @@ class QueryRecordsRequest(BaseModel):
     limit: int = 100
     offset: int = 0
     filters: Dict[str, Any] = {}
+    search_filters: Dict[str, Any] = {}
 
 
 @app.get("/health")
@@ -53,6 +59,14 @@ def db_stats() -> Dict[str, Any]:
     return backend.get_db_stats()
 
 
+@app.get("/db/schema/{table_name}", dependencies=[Depends(_verify_api_key)])
+def db_table_schema(table_name: str) -> Dict[str, Any]:
+    try:
+        return backend.get_table_schema(table_name)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @app.post("/db/records/{table_name}", dependencies=[Depends(_verify_api_key)])
 def db_records(table_name: str, req: QueryRecordsRequest) -> Dict[str, Any]:
     try:
@@ -61,19 +75,20 @@ def db_records(table_name: str, req: QueryRecordsRequest) -> Dict[str, Any]:
             limit=req.limit,
             offset=req.offset,
             filters=req.filters,
+            search_filters=req.search_filters,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.post("/db/peptides/search", dependencies=[Depends(_verify_api_key)])
-def db_peptides_search(req: Dict[str, Any]) -> Dict[str, Any]:
-    return backend.search_peptides(**req)
+def db_peptides_search(req: PeptideSearchRequest) -> Dict[str, Any]:
+    return backend.search_peptides(**req.model_dump())
 
 
 @app.post("/db/papers/search", dependencies=[Depends(_verify_api_key)])
-def db_papers_search(req: Dict[str, Any]) -> Dict[str, Any]:
-    return backend.search_papers(**req)
+def db_papers_search(req: PaperSearchRequest) -> Dict[str, Any]:
+    return backend.search_papers(**req.model_dump())
 
 
 @app.get("/db/papers/detail", dependencies=[Depends(_verify_api_key)])
@@ -110,8 +125,8 @@ def db_charts() -> Dict[str, Any]:
 
 
 @app.post("/db/peptides/phase", dependencies=[Depends(_verify_api_key)])
-def db_peptides_phase(req: Dict[str, Any]) -> Dict[str, Any]:
-    return backend.get_condition_phase_data(**req)
+def db_peptides_phase(req: ConditionPhaseRequest) -> Dict[str, Any]:
+    return backend.get_condition_phase_data(**req.model_dump())
 
 
 @app.get("/db/runs/disagreements", dependencies=[Depends(_verify_api_key)])

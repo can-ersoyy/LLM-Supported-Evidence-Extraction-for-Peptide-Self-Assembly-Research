@@ -112,6 +112,13 @@ def _resolve_model(model_or_name: Union[Type[SQLModel], str]) -> Type[SQLModel]:
             registry["extraction_evaluation"] = ExtractionEvaluation
     except ImportError:
         pass
+    try:
+        from peptide_extractor.db.raw_provider_record import RawProviderRecord
+
+        if hasattr(RawProviderRecord, "__tablename__"):
+            registry["raw_provider_records"] = RawProviderRecord
+    except ImportError:
+        pass
 
     if table_name not in registry:
         raise ValueError(

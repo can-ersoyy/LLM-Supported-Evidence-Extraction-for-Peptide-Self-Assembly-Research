@@ -207,6 +207,7 @@ def _render_sidebar(client: PipelineClient) -> str:
             "Overview & DB",
             "Peptide Search",
             "Paper Inspector",
+            "Agentic Extraction",
             "Results & Plots",
             "Pipeline Demo",
         ]
@@ -215,6 +216,7 @@ def _render_sidebar(client: PipelineClient) -> str:
             "Overview & DB",
             "Peptide Search",
             "Paper Inspector",
+            "Agentic Extraction",
             "Pipeline Demo",
             "Run Pipeline",
             "PDF Ingestion",
@@ -770,6 +772,7 @@ def page_results(client: PipelineClient) -> None:
                 "paper_relevance",
                 "paper_content",
                 "extraction_evaluation",
+                "raw_provider_records",
             ],
         )
         run_id = c2.text_input("Filter run_identifier", key="res_rid")
@@ -777,19 +780,72 @@ def page_results(client: PipelineClient) -> None:
         limit = c4.number_input("Limit", min_value=1, max_value=2000, value=100)
 
         filters: Dict[str, Any] = {}
-        if run_id.strip():
+        search_filters: Dict[str, Any] = {}
+        try:
+            schema_info = client.get_table_schema(table)
+            schema_fields = schema_info.get("fields", [])
+        except Exception:
+            schema_fields = []
+        field_names = {f["name"]: f for f in schema_fields}
+
+        if run_id.strip() and "run_identifier" in field_names:
             filters["run_identifier"] = run_id.strip()
-        if paper_id.strip():
+        if paper_id.strip() and "paper_id" in field_names:
             filters["paper_id"] = paper_id.strip()
 
-        if table == "paper_metadata":
-            status_f = st.selectbox("Status", ["", "not_processed", "usable", "discard"])
-            if status_f:
-                filters["status"] = status_f
-        elif table == "peptide_entry":
-            mode_f = st.selectbox("Extraction Mode", ["", "llm", "manual"])
-            if mode_f:
-                filters["extraction_mode"] = mode_f
+        # Model-aware dynamic search bar based on Pydantic/SQLModel fields
+        searchable_cols = [
+            f["name"]
+            for f in schema_fields
+            if f["name"] not in {"created_at", "updated_at", "raw_data"}
+        ]
+        if searchable_cols:
+            sc1, sc2, sc3 = st.columns([1.2, 1.8, 1.0])
+            col_pick = sc1.selectbox(
+                "Search Column (SQLModel)",
+                [""] + searchable_cols,
+                key=f"res_col_{table}",
+            )
+            if col_pick:
+                fmeta = field_names[col_pick]
+                if fmeta.get("enum_values"):
+                    col_val = sc2.selectbox(
+                        f"Value for `{col_pick}`",
+                        [""] + fmeta["enum_values"],
+                        key=f"res_val_{table}_{col_pick}",
+                    )
+                elif fmeta.get("field_type") == "bool":
+                    col_val = sc2.selectbox(
+                        f"Value for `{col_pick}`",
+                        ["", "true", "false"],
+                        key=f"res_val_{table}_{col_pick}",
+                    )
+                else:
+                    col_val = sc2.text_input(
+                        f"Search `{col_pick}` ({fmeta.get('field_type', 'str')})",
+                        placeholder="Substring for text, exact for numbers",
+                        key=f"res_val_{table}_{col_pick}",
+                    )
+                if col_val:
+                    search_filters[col_pick] = col_val
+
+            # Quick secondary enum filter for status / extraction_mode / dataset_subset
+            if "status" in field_names and col_pick != "status":
+                status_f = sc3.selectbox(
+                    "Status",
+                    [""] + (field_names["status"].get("enum_values") or ["not_processed", "usable", "discard"]),
+                    key="res_status_quick",
+                )
+                if status_f:
+                    filters["status"] = status_f
+            elif "extraction_mode" in field_names and col_pick != "extraction_mode":
+                mode_f = sc3.selectbox(
+                    "Extraction Mode",
+                    [""] + (field_names["extraction_mode"].get("enum_values") or ["llm", "manual"]),
+                    key="res_mode_quick",
+                )
+                if mode_f:
+                    filters["extraction_mode"] = mode_f
 
         session_db = st.session_state.get("session_db_path")
         try:
@@ -798,6 +854,7 @@ def page_results(client: PipelineClient) -> None:
                 limit=int(limit),
                 offset=0,
                 filters=filters,
+                search_filters=search_filters,
                 db_path=session_db,
             )
             rows = data.get("rows", [])
@@ -1164,6 +1221,13 @@ def page_logs_and_jobs(client: PipelineClient) -> None:
 
 
 def page_peptide_search(client: PipelineClient) -> None:
+    from peptide_extractor.db.peptide_entry import (
+        ExtractionMode,
+        PeptideAssemblyType,
+        PeptideConjugateMixture,
+        PeptideLinearity,
+    )
+
     st.header("Peptide & Condition Search")
 
     c1, c2, c3, c4 = st.columns(4)
@@ -1181,20 +1245,8 @@ def page_peptide_search(client: PipelineClient) -> None:
         pass
     length_range = c2.slider("Length (residues)", min_value=1, max_value=50, value=(1, 30))
     morphology = c3.selectbox(
-        "Morphology",
-        [
-            "",
-            "hydrogel",
-            "fiber",
-            "tube",
-            "nanosphere",
-            "ribbon",
-            "vesicle",
-            "particle",
-            "organogel",
-            "amyloid",
-            "none",
-        ],
+        "Morphology (type)",
+        [""] + [e.value for e in PeptideAssemblyType],
     )
     chirality = c4.selectbox(
         "Chirality",
@@ -1207,20 +1259,63 @@ def page_peptide_search(client: PipelineClient) -> None:
     solvent = c7.text_input("Solvent / Solution", placeholder="e.g. DMSO, PBS, H2O")
     detection = c8.text_input("Detection Method", placeholder="e.g. TEM, ThT, CD")
 
+    with st.expander("Structural, Chemical & Provenance Filters"):
+        s1, s2, s3, s4 = st.columns(4)
+        mix_type = s1.selectbox(
+            "Peptide / Conjugate / Mixture",
+            [""] + [e.value for e in PeptideConjugateMixture],
+            key="ps_mix",
+        )
+        conj_partner = s2.text_input("Conjugate Partner", placeholder="e.g. PEG, Pyrene", key="ps_conj")
+        lin_cyc = s3.selectbox(
+            "Linear / Cyclic",
+            [""] + [e.value for e in PeptideLinearity],
+            key="ps_lincyc",
+        )
+        vol_ratio = s4.text_input("Volume Ratio", placeholder="e.g. 5/95, 1", key="ps_vratio")
+
+        p1, p2, p3, p4 = st.columns(4)
+        prep_proto = p1.text_input("Preparation Protocol (substring)", key="ps_prep")
+        ev_span = p2.text_input("Evidence Span (tag/substring)", placeholder="e.g. table-0, fig-0", key="ps_ev")
+        has_ev_choice = p3.selectbox(
+            "Has Evidence Span",
+            ["Any", "Yes", "No"],
+            key="ps_has_ev",
+        )
+        model_f = p4.text_input("LLM Model", placeholder="e.g. gemma-4-31b-it", key="ps_model")
+
+        r1, r2, r3 = st.columns(3)
+        pmid_f = r1.text_input("PMID", key="ps_pmid")
+        paper_id_f = r2.text_input("Paper ID", key="ps_pid")
+        db_f = r3.text_input("Source Database", placeholder="e.g. SAPDB, PeptideMiner", key="ps_db")
+
     with st.expander("Numeric & Run Filters"):
         n1, n2, n3, n4, n5, n6 = st.columns(6)
         ph_min = n1.text_input("pH min")
         ph_max = n2.text_input("pH max")
         t_min = n3.text_input("Temp min (°C)")
         t_max = n4.text_input("Temp max (°C)")
-        mode_f = n5.selectbox("Mode", ["", "llm", "manual"], key="ps_mode")
-        run_id_f = n6.text_input("run_identifier", key="ps_rid")
-        limit = st.number_input(
+        conc_min = n5.text_input("Conc min (mg/ml)")
+        conc_max = n6.text_input("Conc max (mg/ml)")
+
+        m1, m2, m3, m4, m5 = st.columns(5)
+        inc_min = m1.text_input("Incubation min (min)")
+        inc_max = m2.text_input("Incubation max (min)")
+        mode_f = m3.selectbox("Mode", [""] + [e.value for e in ExtractionMode], key="ps_mode")
+        run_id_f = m4.text_input("run_identifier", key="ps_rid")
+        limit = m5.number_input(
             "Max results", min_value=10, max_value=2000, value=200, key="ps_limit"
         )
 
     def _opt_float(val: str) -> Optional[float]:
         return float(val.strip()) if val.strip() else None
+
+    def _opt_int(val: str) -> Optional[int]:
+        return int(val.strip()) if val.strip() else None
+
+    has_ev_val: Optional[bool] = (
+        True if has_ev_choice == "Yes" else (False if has_ev_choice == "No" else None)
+    )
 
     try:
         res = client.search_peptides(
@@ -1236,10 +1331,25 @@ def page_peptide_search(client: PipelineClient) -> None:
             ph_max=_opt_float(ph_max),
             temp_min=_opt_float(t_min),
             temp_max=_opt_float(t_max),
+            conc_min=_opt_float(conc_min),
+            conc_max=_opt_float(conc_max),
+            incubation_min=_opt_float(inc_min),
+            incubation_max=_opt_float(inc_max),
             solvent=solvent or None,
+            volume_ratio=vol_ratio or None,
+            peptide_conjugate_mixture=mix_type or None,
+            conjugate_partner=conj_partner or None,
+            linear_cyclic=lin_cyc or None,
             detection_method=detection or None,
+            preparation_protocol=prep_proto or None,
+            evidence_span=ev_span or None,
+            has_evidence_span=has_ev_val,
+            pmid=pmid_f or None,
+            paper_id=_opt_int(paper_id_f),
+            database=db_f or None,
             extraction_mode=mode_f or None,
-            run_identifier=int(run_id_f.strip()) if run_id_f.strip() else None,
+            model=model_f or None,
+            run_identifier=_opt_int(run_id_f),
             limit=int(limit),
         )
     except Exception as exc:
@@ -1260,15 +1370,24 @@ def page_peptide_search(client: PipelineClient) -> None:
         "n_terminal",
         "c_terminal",
         "chirality",
+        "linear_cyclic",
+        "peptide_conjugate_mixture",
+        "conjugate_partner",
         "ph",
         "temperature",
         "peptide_concentration",
         "solution",
         "solvent",
+        "volume_ratio",
+        "incubation_period",
         "detection_method",
+        "preparation_protocol",
+        "evidence_span",
         "extraction_mode",
         "model",
+        "database",
         "run_identifier",
+        "paper_id",
         "pmid",
         "pubmed_url",
         "doi_url",
@@ -1284,6 +1403,16 @@ def page_peptide_search(client: PipelineClient) -> None:
             "doi_url": st.column_config.LinkColumn("DOI", display_text="DOI"),
         },
     )
+
+    with st.expander("Inspect Selected Entry (Pydantic & EvidenceSpan)"):
+        idx = st.number_input("Entry index", min_value=0, max_value=len(rows) - 1, value=0, key="ps_inspect_idx")
+        entry_row = dict(rows[int(idx)])
+        if isinstance(entry_row.get("evidence_span"), str):
+            try:
+                entry_row["evidence_span_parsed"] = json.loads(entry_row["evidence_span"])
+            except Exception:
+                pass
+        st.json(entry_row)
 
     dl1, dl2 = st.columns(2)
     dl1.download_button(
@@ -1301,23 +1430,38 @@ def page_peptide_search(client: PipelineClient) -> None:
 
 
 def page_paper_inspector(client: PipelineClient) -> None:
+    from peptide_extractor.db.paper_metadata import DatasetSubset, PaperStatus
+
     st.header("Paper Inspector")
     session_db = st.session_state.get("session_db_path")
 
     c1, c2, c3 = st.columns([2, 1, 1])
     query = c1.text_input(
-        "Search by DB ID, PMID, DOI, or Title",
+        "Search by DB ID, PMID, PMCID, DOI, or Title",
         value=st.session_state.get("inspector_query_prefill", ""),
-        placeholder="e.g. 42, id:42, 18052148, 10.1021/..., hydrogel",
+        placeholder="e.g. 42, id:42, 18052148, PMC..., 10.1021/..., hydrogel",
     )
-    status_f = c2.selectbox("Status", ["", "usable", "not_processed", "discard"], key="pi_status")
-    subset_f = c3.selectbox("Subset", ["", "golden_benchmark", "scraped"], key="pi_subset")
+    status_f = c2.selectbox("Status", [""] + [s.value for s in PaperStatus], key="pi_status")
+    subset_f = c3.selectbox("Subset", [""] + [d.value for d in DatasetSubset], key="pi_subset")
+
+    with st.expander("More PaperMetadata Filters"):
+        f1, f2, f3, f4 = st.columns(4)
+        prov_f = f1.text_input("Provider", placeholder="e.g. ncbi, scopus", key="pi_prov")
+        oa_choice = f2.selectbox("Open Access", ["Any", "Yes", "No"], key="pi_oa")
+        src_db_f = f3.text_input("Source Databases", placeholder="e.g. SAPDB", key="pi_srcdb")
+        rid_f = f4.text_input("run_identifier", key="pi_rid")
+
+    oa_val: Optional[bool] = True if oa_choice == "Yes" else (False if oa_choice == "No" else None)
 
     try:
         search_res = client.search_papers(
             query=query or None,
             status=status_f or None,
             dataset_subset=subset_f or None,
+            provider=prov_f or None,
+            is_open_access=oa_val,
+            source_databases=src_db_f or None,
+            run_identifier=int(rid_f.strip()) if rid_f.strip() else None,
             limit=100,
             db_path=session_db,
         )
@@ -1543,6 +1687,78 @@ def page_pipeline_demo(client: PipelineClient) -> None:
     )
 
 
+def page_agentic_extraction(client: PipelineClient) -> None:
+    import streamlit.components.v1 as components
+    from ui.agentic_viz import (
+        analyze_pdf_for_viz,
+        generate_sample_peptide_pdf,
+        render_agentic_viz_html,
+    )
+
+    st.header("Agentic PDF Extraction Visualizer")
+    st.caption(
+        "Watch in real time how a real scientific PDF is rasterized, parsed by GROBID into TEI XML coordinates, "
+        "cropped into figures & tables, read by a multimodal LLM with boxed visual grounding, and merged into `PeptideEntry` records."
+    )
+
+    c1, c2, c3 = st.columns([1.4, 1.6, 1.2])
+    source_mode = c1.radio(
+        "PDF Source",
+        ["Sample Peptide Paper (Real PDF)", "Upload Real PDF"],
+        horizontal=False,
+        key="viz_pdf_source",
+    )
+    uploaded_pdf = None
+    if source_mode == "Upload Real PDF":
+        uploaded_pdf = c2.file_uploader(
+            "Choose a PDF file",
+            type=["pdf"],
+            key="viz_pdf_upload",
+        )
+    else:
+        c2.info(
+            "Using built-in 2-page peptide self-assembly PDF (`Fmoc-FF`, `KLVFF`, `Ac-IIIK-NH2`, `Boc-VVV-OMe`) "
+            "with real vector TEM/CD Figure 1 and Screening Table 1."
+        )
+
+    grobid_url = c3.text_input(
+        "Optional GROBID URL",
+        value="",
+        placeholder="http://localhost:8070",
+        help="Leave blank to use PyMuPDF layout & coordinate detection; provide a running GROBID server URL for live TEI XML.",
+        key="viz_grobid_url",
+    )
+
+    if source_mode == "Upload Real PDF":
+        if uploaded_pdf is None:
+            st.warning("Upload a `.pdf` file above to launch the animated extraction visualizer.")
+            return
+        pdf_bytes = uploaded_pdf.getvalue()
+        filename = uploaded_pdf.name
+        is_sample = False
+    else:
+        pdf_bytes = generate_sample_peptide_pdf()
+        filename = "fmoc_ff_self_assembly_paper.pdf"
+        is_sample = True
+
+    with st.spinner("Rendering PDF pages, detecting GROBID coordinates, and cropping figures/tables..."):
+        trace = analyze_pdf_for_viz(
+            pdf_bytes=pdf_bytes,
+            filename=filename,
+            is_sample_pdf=is_sample,
+            grobid_url=grobid_url.strip() or None,
+        )
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("PDF Pages", len(trace["pages"]))
+    m2.metric("GROBID Regions", len(trace["regions"]))
+    m3.metric("Cropped Figures/Tables", len(trace["crops"]))
+    m4.metric("Extracted Entries", len(trace["extracted_entries"]))
+
+    html_str = render_agentic_viz_html(trace)
+    components.html(html_str, height=880, scrolling=True)
+
+
 def main() -> None:
     st.session_state.setdefault("session_id", uuid.uuid4().hex[:12])
     _load_streamlit_secrets()
@@ -1567,6 +1783,8 @@ def main() -> None:
         page_peptide_search(client)
     elif page == "Paper Inspector":
         page_paper_inspector(client)
+    elif page == "Agentic Extraction":
+        page_agentic_extraction(client)
     elif page == "Pipeline Demo":
         page_pipeline_demo(client)
     elif page == "Run Pipeline":

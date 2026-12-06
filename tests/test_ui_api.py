@@ -610,6 +610,120 @@ def test_golden_disagreements(temp_db):
     assert len(dis["terminal_mismatches"]) == 1
 
 
+def test_table_schema_and_dynamic_search_filters(temp_db):
+    client = TestClient(api.app)
+    for tbl in (
+        "peptide_entry",
+        "paper_metadata",
+        "paper_relevance",
+        "paper_content",
+        "extraction_evaluation",
+        "raw_provider_records",
+    ):
+        r = client.get(f"/db/schema/{tbl}")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["table"] == tbl
+        assert len(body["fields"]) > 0
+
+    r_pe = client.get("/db/schema/peptide_entry").json()
+    field_map = {f["name"]: f for f in r_pe["fields"]}
+    assert "hydrogel" in field_map["type"]["enum_values"]
+    assert "cyclic" in field_map["linear_cyclic"]["enum_values"]
+    assert "conjugate" in field_map["peptide_conjugate_mixture"]["enum_values"]
+
+    # Substring search_filters on paper_metadata
+    r_q = client.post(
+        "/db/records/paper_metadata",
+        json={"limit": 10, "offset": 0, "search_filters": {"title": "peptide"}},
+    )
+    assert r_q.status_code == 200
+    assert r_q.json()["count"] == 1
+
+
+def test_extended_pydantic_peptide_and_paper_search(temp_db):
+    from peptide_extractor.db import ExtractionMode, PeptideEntry
+
+    _, engine = temp_db
+    with get_session_context(db_engine=engine) as s:
+        s.add(
+            PeptideEntry(
+                paper_id=1,
+                sequence="KLVFF",
+                length=5,
+                type="amyloid",
+                linear_cyclic="linear",
+                peptide_conjugate_mixture="conjugate",
+                conjugate_partner="PEG2000",
+                peptide_concentration=2.5,
+                incubation_period=1440.0,
+                evidence_span='{"sequence": "[sec-2/table-0]"}',
+                pmid="123456",
+                database="SAPDB",
+                extraction_mode=ExtractionMode.LLM,
+                model="gemma-4-31b-it",
+                run_identifier=77,
+            )
+        )
+        s.commit()
+
+    client = TestClient(api.app)
+    r = client.post(
+        "/db/peptides/search",
+        json={
+            "linear_cyclic": "linear",
+            "peptide_conjugate_mixture": "conjugate",
+            "conjugate_partner": "PEG",
+            "conc_min": 2.0,
+            "conc_max": 3.0,
+            "incubation_min": 1000.0,
+            "has_evidence_span": True,
+            "evidence_span": "table-0",
+            "model": "gemma-4",
+            "database": "SAPDB",
+        },
+    )
+    assert r.status_code == 200
+    rows = r.json()["rows"]
+    assert len(rows) == 1
+    assert rows[0]["sequence"] == "KLVFF"
+
+    r_paper = client.post(
+        "/db/papers/search",
+        json={"is_open_access": True, "query": "Test Peptide"},
+    )
+    assert r_paper.status_code == 200
+    assert r_paper.json()["count"] == 1
+
+
+def test_agentic_pdf_visualizer():
+    from ui.agentic_viz import (
+        analyze_pdf_for_viz,
+        generate_sample_peptide_pdf,
+        render_agentic_viz_html,
+    )
+
+    pdf_bytes = generate_sample_peptide_pdf()
+    assert pdf_bytes.startswith(b"%PDF")
+
+    trace = analyze_pdf_for_viz(
+        pdf_bytes,
+        filename="sample.pdf",
+        is_sample_pdf=True,
+    )
+    assert len(trace["pages"]) == 2
+    assert any(r["kind"] == "figure" for r in trace["regions"])
+    assert any(r["kind"] == "table" for r in trace["regions"])
+    assert len(trace["crops"]) >= 2
+    assert len(trace["extracted_entries"]) == 4
+
+    html_out = render_agentic_viz_html(trace)
+    assert "STAGE 1 / 6" in html_out or "STAGE" in html_out
+    assert "data:image/png;base64," in html_out
+    assert "Fmoc" in html_out
+
+
+
 
 
 

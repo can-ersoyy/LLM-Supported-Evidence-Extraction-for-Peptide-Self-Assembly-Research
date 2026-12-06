@@ -453,7 +453,85 @@ def get_db_stats(db_path: Optional[str] = None) -> Dict[str, Any]:
         ).one()
         stats["tables"]["extraction_evaluation"] = {"total": ee_total}
 
+        # RawProviderRecord
+        from peptide_extractor.db.raw_provider_record import RawProviderRecord
+
+        rp_total = session.exec(
+            select(func.count()).select_from(RawProviderRecord)
+        ).one()
+        stats["tables"]["raw_provider_records"] = {"total": rp_total}
+
     return stats
+
+
+def _unwrap_annotation(annotation: Any) -> Tuple[Any, bool]:
+    """Unwrap Optional/Union annotations into (base_type, is_nullable)."""
+    from typing import Union, get_args, get_origin
+
+    origin = get_origin(annotation)
+    if origin is Union:
+        args = [a for a in get_args(annotation) if a is not type(None)]
+        nullable = len(args) < len(get_args(annotation))
+        base = args[0] if args else str
+        return base, nullable
+    return annotation, False
+
+
+def get_table_schema(table_name: str) -> Dict[str, Any]:
+    """Return Pydantic/SQLModel field metadata for any registered DB table."""
+    from peptide_extractor.db.peptide_entry import (
+        PeptideAssemblyType,
+        PeptideConjugateMixture,
+        PeptideLinearity,
+    )
+    from peptide_extractor.schemas import TableFieldSchema, TableSchemaResponse
+
+    model = _resolve_model(table_name)
+    known_enums: Dict[str, List[str]] = {
+        "type": [e.value for e in PeptideAssemblyType],
+        "peptide_conjugate_mixture": [e.value for e in PeptideConjugateMixture],
+        "linear_cyclic": [e.value for e in PeptideLinearity],
+        "chirality": ["l", "d", "heterochiral", "racemic", "achiral"],
+    }
+
+    fields: List[TableFieldSchema] = []
+    for fname, finfo in model.model_fields.items():
+        base_type, nullable = _unwrap_annotation(finfo.annotation)
+        enum_values: List[str] = []
+        if isinstance(base_type, type) and issubclass(base_type, Enum):
+            enum_values = [str(e.value) for e in base_type]
+            ftype = "enum"
+        elif fname in known_enums:
+            enum_values = known_enums[fname]
+            ftype = "enum"
+        elif base_type is bool:
+            ftype = "bool"
+        elif base_type is int:
+            ftype = "int"
+        elif base_type is float:
+            ftype = "float"
+        elif base_type is datetime:
+            ftype = "datetime"
+        elif base_type is dict:
+            ftype = "json"
+        else:
+            ftype = "str"
+
+        fields.append(
+            TableFieldSchema(
+                name=fname,
+                field_type=ftype,
+                nullable=nullable or not finfo.is_required(),
+                enum_values=enum_values,
+                description=finfo.description,
+            )
+        )
+
+    return TableSchemaResponse(
+        table=table_name,
+        model_name=model.__name__,
+        fields=fields,
+    ).model_dump()
 
 
 def query_records(
@@ -461,6 +539,7 @@ def query_records(
     limit: int = 100,
     offset: int = 0,
     filters: Optional[Dict[str, Any]] = None,
+    search_filters: Optional[Dict[str, Any]] = None,
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Query records from a DB table and serialize them for UI/API consumption."""
@@ -471,7 +550,6 @@ def query_records(
     for k, v in (filters or {}).items():
         if v is None or v == "":
             continue
-        # Coerce integer columns when passed as strings
         if k in {"id", "paper_id", "run_identifier", "peptide_entry_id", "length"}:
             if isinstance(v, str):
                 if "," in v:
@@ -484,13 +562,66 @@ def query_records(
             clean_filters[k] = v
 
     with get_session_context(db_engine=target_engine) as session:
-        records = get_records(
-            model,
-            session=session,
-            limit=limit,
-            offset=offset,
-            **clean_filters,
-        )
+        if not search_filters:
+            records = get_records(
+                model,
+                session=session,
+                limit=limit,
+                offset=offset,
+                **clean_filters,
+            )
+        else:
+            stmt = select(model)
+            for col_name, value in clean_filters.items():
+                if not hasattr(model, col_name):
+                    raise ValueError(
+                        f"Model '{model.__name__}' has no attribute or column '{col_name}'"
+                    )
+                col_attr = getattr(model, col_name)
+                if value is None:
+                    stmt = stmt.where(col_attr.is_(None))
+                elif isinstance(value, (list, tuple, set)):
+                    stmt = stmt.where(col_attr.in_(value))
+                else:
+                    stmt = stmt.where(col_attr == value)
+
+            for col_name, value in search_filters.items():
+                if value is None or value == "":
+                    continue
+                if not hasattr(model, col_name):
+                    raise ValueError(
+                        f"Model '{model.__name__}' has no attribute or column '{col_name}'"
+                    )
+                col_attr = getattr(model, col_name)
+                finfo = model.model_fields.get(col_name)
+                base_type, _ = (
+                    _unwrap_annotation(finfo.annotation) if finfo else (str, True)
+                )
+                if base_type is bool:
+                    if isinstance(value, str):
+                        bval = value.strip().lower() in {"true", "1", "yes"}
+                    else:
+                        bval = bool(value)
+                    stmt = stmt.where(col_attr == bval)
+                elif base_type is int:
+                    stmt = stmt.where(col_attr == int(value))
+                elif base_type is float:
+                    stmt = stmt.where(col_attr == float(value))
+                elif isinstance(base_type, type) and issubclass(base_type, Enum):
+                    stmt = stmt.where(col_attr == str(value).strip())
+                else:
+                    stmt = stmt.where(
+                        func.lower(func.coalesce(col_attr, "")).contains(
+                            str(value).strip().lower()
+                        )
+                    )
+
+            if offset:
+                stmt = stmt.offset(offset)
+            if limit is not None:
+                stmt = stmt.limit(limit)
+            records = list(session.exec(stmt).all())
+
         rows = [_serialize_value(r.model_dump()) for r in records]
     return {
         "table": table_name,
@@ -514,15 +645,30 @@ def search_peptides(
     ph_max: Optional[float] = None,
     temp_min: Optional[float] = None,
     temp_max: Optional[float] = None,
+    conc_min: Optional[float] = None,
+    conc_max: Optional[float] = None,
+    incubation_min: Optional[float] = None,
+    incubation_max: Optional[float] = None,
     solvent: Optional[str] = None,
+    volume_ratio: Optional[str] = None,
+    peptide_conjugate_mixture: Optional[str] = None,
+    conjugate_partner: Optional[str] = None,
+    linear_cyclic: Optional[str] = None,
     detection_method: Optional[str] = None,
+    preparation_protocol: Optional[str] = None,
+    evidence_span: Optional[str] = None,
+    has_evidence_span: Optional[bool] = None,
+    pmid: Optional[str] = None,
+    paper_id: Optional[int] = None,
+    database: Optional[str] = None,
     extraction_mode: Optional[str] = None,
+    model: Optional[str] = None,
     run_identifier: Optional[int] = None,
     limit: int = 200,
     offset: int = 0,
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Search PeptideEntry records by sequence, conditions, and metadata."""
+    """Search PeptideEntry records using all latest PeptideEntry / PeptideLLMEntry fields."""
     target_engine = _get_target_engine(db_path)
     init_db(target_engine)
 
@@ -560,11 +706,40 @@ def search_peptides(
             stmt = stmt.where(PeptideEntry.temperature >= float(temp_min))
         if temp_max is not None:
             stmt = stmt.where(PeptideEntry.temperature <= float(temp_max))
+        if conc_min is not None:
+            stmt = stmt.where(PeptideEntry.peptide_concentration >= float(conc_min))
+        if conc_max is not None:
+            stmt = stmt.where(PeptideEntry.peptide_concentration <= float(conc_max))
+        if incubation_min is not None:
+            stmt = stmt.where(PeptideEntry.incubation_period >= float(incubation_min))
+        if incubation_max is not None:
+            stmt = stmt.where(PeptideEntry.incubation_period <= float(incubation_max))
         if solvent and solvent.strip():
             needle = solvent.strip().lower()
             stmt = stmt.where(
                 func.lower(func.coalesce(PeptideEntry.solvent, "")).contains(needle)
                 | func.lower(func.coalesce(PeptideEntry.solution, "")).contains(needle)
+            )
+        if volume_ratio and volume_ratio.strip():
+            stmt = stmt.where(
+                func.lower(func.coalesce(PeptideEntry.volume_ratio, "")).contains(
+                    volume_ratio.strip().lower()
+                )
+            )
+        if peptide_conjugate_mixture and peptide_conjugate_mixture.strip():
+            stmt = stmt.where(
+                func.lower(PeptideEntry.peptide_conjugate_mixture)
+                == peptide_conjugate_mixture.strip().lower()
+            )
+        if conjugate_partner and conjugate_partner.strip():
+            stmt = stmt.where(
+                func.lower(func.coalesce(PeptideEntry.conjugate_partner, "")).contains(
+                    conjugate_partner.strip().lower()
+                )
+            )
+        if linear_cyclic and linear_cyclic.strip():
+            stmt = stmt.where(
+                func.lower(PeptideEntry.linear_cyclic) == linear_cyclic.strip().lower()
             )
         if detection_method and detection_method.strip():
             stmt = stmt.where(
@@ -572,8 +747,50 @@ def search_peptides(
                     detection_method.strip().lower()
                 )
             )
+        if preparation_protocol and preparation_protocol.strip():
+            stmt = stmt.where(
+                func.lower(func.coalesce(PeptideEntry.preparation_protocol, "")).contains(
+                    preparation_protocol.strip().lower()
+                )
+            )
+        if has_evidence_span is True:
+            stmt = stmt.where(
+                PeptideEntry.evidence_span.is_not(None)  # type: ignore[union-attr]
+                & (PeptideEntry.evidence_span != "")
+            )
+        elif has_evidence_span is False:
+            stmt = stmt.where(
+                PeptideEntry.evidence_span.is_(None)  # type: ignore[union-attr]
+                | (PeptideEntry.evidence_span == "")
+            )
+        if evidence_span and evidence_span.strip():
+            stmt = stmt.where(
+                func.lower(func.coalesce(PeptideEntry.evidence_span, "")).contains(
+                    evidence_span.strip().lower()
+                )
+            )
+        if pmid and pmid.strip():
+            stmt = stmt.where(
+                func.lower(func.coalesce(PeptideEntry.pmid, "")).contains(
+                    pmid.strip().lower()
+                )
+            )
+        if paper_id is not None:
+            stmt = stmt.where(PeptideEntry.paper_id == int(paper_id))
+        if database and database.strip():
+            stmt = stmt.where(
+                func.lower(func.coalesce(PeptideEntry.database, "")).contains(
+                    database.strip().lower()
+                )
+            )
         if extraction_mode and extraction_mode.strip():
             stmt = stmt.where(PeptideEntry.extraction_mode == extraction_mode.strip())
+        if model and model.strip():
+            stmt = stmt.where(
+                func.lower(func.coalesce(PeptideEntry.model, "")).contains(
+                    model.strip().lower()
+                )
+            )
         if run_identifier is not None:
             stmt = stmt.where(PeptideEntry.run_identifier == int(run_identifier))
 
@@ -617,10 +834,15 @@ def search_papers(
     query: Optional[str] = None,
     status: Optional[str] = None,
     dataset_subset: Optional[str] = None,
+    provider: Optional[str] = None,
+    is_open_access: Optional[bool] = None,
+    source_databases: Optional[str] = None,
+    run_identifier: Optional[int] = None,
     limit: int = 100,
+    offset: int = 0,
     db_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Search PaperMetadata by DB ID (e.g. '42' or 'id:42'), PMID, DOI, or title."""
+    """Search PaperMetadata by DB ID (e.g. '42' or 'id:42'), PMID, PMCID, DOI, title, or metadata fields."""
     target_engine = _get_target_engine(db_path)
     init_db(target_engine)
     exact_id: Optional[int] = None
@@ -640,12 +862,14 @@ def search_papers(
                 stmt = stmt.where(
                     (PaperMetadata.id == exact_id)
                     | func.lower(func.coalesce(PaperMetadata.pmid, "")).contains(q)
+                    | func.lower(func.coalesce(PaperMetadata.pmcid, "")).contains(q)
                     | func.lower(func.coalesce(PaperMetadata.doi, "")).contains(q)
                     | func.lower(func.coalesce(PaperMetadata.title, "")).contains(q)
                 )
             else:
                 stmt = stmt.where(
                     func.lower(func.coalesce(PaperMetadata.pmid, "")).contains(q)
+                    | func.lower(func.coalesce(PaperMetadata.pmcid, "")).contains(q)
                     | func.lower(func.coalesce(PaperMetadata.doi, "")).contains(q)
                     | func.lower(func.coalesce(PaperMetadata.title, "")).contains(q)
                 )
@@ -653,6 +877,24 @@ def search_papers(
             stmt = stmt.where(PaperMetadata.status == status.strip())
         if dataset_subset and dataset_subset.strip():
             stmt = stmt.where(PaperMetadata.dataset_subset == dataset_subset.strip())
+        if provider and provider.strip():
+            stmt = stmt.where(
+                func.lower(func.coalesce(PaperMetadata.provider, "")).contains(
+                    provider.strip().lower()
+                )
+            )
+        if is_open_access is not None:
+            stmt = stmt.where(PaperMetadata.is_open_access == bool(is_open_access))
+        if source_databases and source_databases.strip():
+            stmt = stmt.where(
+                func.lower(func.coalesce(PaperMetadata.source_databases, "")).contains(
+                    source_databases.strip().lower()
+                )
+            )
+        if run_identifier is not None:
+            stmt = stmt.where(PaperMetadata.run_identifier == int(run_identifier))
+        if offset:
+            stmt = stmt.offset(offset)
         stmt = stmt.limit(limit)
         papers = list(session.exec(stmt).all())
         if exact_id is not None:
@@ -939,6 +1181,8 @@ def get_condition_phase_data(
     *,
     sequence: Optional[str] = None,
     morphology: Optional[str] = None,
+    chirality: Optional[str] = None,
+    linear_cyclic: Optional[str] = None,
     extraction_mode: Optional[str] = None,
     run_identifier: Optional[int] = None,
     limit: int = 1000,
@@ -957,6 +1201,14 @@ def get_condition_phase_data(
         if morphology and morphology.strip():
             stmt = stmt.where(
                 func.lower(PeptideEntry.type) == morphology.strip().lower()
+            )
+        if chirality and chirality.strip():
+            stmt = stmt.where(
+                func.lower(PeptideEntry.chirality) == chirality.strip().lower()
+            )
+        if linear_cyclic and linear_cyclic.strip():
+            stmt = stmt.where(
+                func.lower(PeptideEntry.linear_cyclic) == linear_cyclic.strip().lower()
             )
         if extraction_mode and extraction_mode.strip():
             stmt = stmt.where(PeptideEntry.extraction_mode == extraction_mode.strip())
