@@ -1,0 +1,11 @@
+name: ollama_prose_series
+base: ollama_prose_strict_v2
+hypothesis: >
+  gemma writes series as alternating single-field items ({pH 5}, {type fiber}, ...). A `series`
+  item in the schema (one varied parameter, values, outcome per value, fixed conditions) makes the
+  pairing positional and keeps the output short; code expands it. Merge + vague filter stay on.
+  Prose calls are new (schema/prompt change); scout/table/figure are cache hits.
+corpus: prose2
+extraction:
+  agentic_config:
+    prose_series: true

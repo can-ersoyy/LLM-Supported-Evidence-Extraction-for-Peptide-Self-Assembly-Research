@@ -1,0 +1,6 @@
+name: ollama_prose_strict_v2
+base: ollama_prose_strict
+hypothesis: >
+  Code change only vs ollama_prose_strict: a peptide whose prose conditions are all vague keeps its
+  most complete one instead of disappearing (strict lost a peptide: sequence F1 94.4). Cache-only.
+corpus: prose2

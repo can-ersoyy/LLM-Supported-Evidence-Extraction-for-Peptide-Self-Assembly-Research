@@ -12,6 +12,17 @@ import re
 from dataclasses import dataclass
 
 _DIGITS = re.compile(r"\d+")
+_SEQUENCE_VALUE = re.compile(r'"sequence"\s*:\s*"([^"]*)"')
+
+# A retry after a loop must keep at least this share of the distinct sequences the looping
+# attempt had already written; checked only when the looping attempt had enough of them.
+RETRY_MIN_KEEP = 0.5
+MIN_SEQUENCES_FOR_SHRINK_CHECK = 4
+
+
+def count_distinct_sequences(text: str) -> int:
+    """Distinct ``"sequence"`` values in (possibly truncated) JSON text."""
+    return len({m.strip().upper() for m in _SEQUENCE_VALUE.findall(text) if m.strip()})
 
 
 class LLMLoopError(RuntimeError):

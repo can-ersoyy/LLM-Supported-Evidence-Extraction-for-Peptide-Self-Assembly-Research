@@ -1,0 +1,11 @@
+name: ollama_prose_merge
+base: ollama_prose_compact
+hypothesis: >
+  ollama_prose_compact runs fully local but produces ~67 entries vs ~42 with Gemini prose
+  (condition precision 55 vs 72): gemma splits one experiment over several condition items.
+  Deterministically merging compatible fragments (no conflict + one shared condition value) should
+  restore precision without losing recall. All LLM calls are cache hits from ollama_prose_compact.
+corpus: prose2
+extraction:
+  agentic_config:
+    prose_merge_fragments: true

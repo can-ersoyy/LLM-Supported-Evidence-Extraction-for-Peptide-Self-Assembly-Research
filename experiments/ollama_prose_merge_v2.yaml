@@ -1,0 +1,8 @@
+name: ollama_prose_merge_v2
+base: ollama_prose_merge
+hypothesis: >
+  Same config as ollama_prose_merge; code change only: the fragment merge also removes conditions
+  fully contained in another condition of the same peptide (e.g. bare {type: ribbon} next to a
+  full ribbon condition). Most unmatched prose entries in ollama_prose_merge were such vague
+  outcome-only statements. All LLM calls are cache hits.
+corpus: prose2

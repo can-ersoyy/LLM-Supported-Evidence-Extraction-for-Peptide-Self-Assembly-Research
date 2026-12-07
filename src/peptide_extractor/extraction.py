@@ -1,9 +1,9 @@
 from peptide_extractor.logging_utils import logger
 import re
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, create_model
 
 from peptide_extractor.db.peptide_entry import (
     EvidenceSpan,
@@ -169,6 +169,253 @@ class TableExtractionResult(BaseModel):
 
     table_defaults: Optional[SharedExperimentalConditions] = None
     rows: list[CompactTableRow] = Field(default_factory=list)
+
+
+_LOCATION_TAG_DESC = "Single location tag of the sentence reporting this, e.g. '[sec-3/p-2/s-4]'."
+
+
+class CompactProseCondition(BaseModel):
+    """One tested condition of a peptide, as reported in the prose."""
+
+    type: Optional[PeptideAssemblyType] = None
+    solution: Optional[str] = None
+    solvent: Optional[str] = None
+    volume_ratio: Optional[list[int]] = None
+    peptide_concentration: Optional[float] = None
+    peptide_concentration_unit: Optional[str] = None
+    temperature: Optional[float] = None
+    ph: Optional[float] = None
+    incubation_period: Optional[int] = None
+    evidence: Optional[str] = Field(default=None, description=_LOCATION_TAG_DESC)
+
+
+class CompactProseRow(BaseModel):
+    """One peptide with all of its prose-reported conditions (each peptide appears once)."""
+
+    sequence: str = Field(
+        description="Uppercase 1-letter IUPAC amino acid sequence (no spaces or hyphens)."
+    )
+    n_terminal: Optional[str] = None
+    c_terminal: Optional[str] = None
+    peptide_conjugate_mixture: Optional[PeptideConjugateMixture] = None
+    conjugate_partner: Optional[str] = None
+    linear_cyclic: Optional[PeptideLinearity] = None
+    chirality: Optional[str] = None
+    detection_method: Optional[list[str]] = None
+    preparation_protocol: Optional[str] = Field(default=None, description="Short; one sentence at most.")
+    evidence: Optional[str] = Field(
+        default=None, description="Location tag where the peptide (and its caps) is defined."
+    )
+    conditions: list[CompactProseCondition] = Field(default_factory=list)
+
+
+class CompactProseResult(BaseModel):
+    """Prose output grouped by peptide: each peptide once, its tested conditions listed under it."""
+
+    rows: list[CompactProseRow] = Field(default_factory=list)
+
+
+SeriesParameter = Literal[
+    "ph", "temperature", "peptide_concentration", "incubation_period", "volume_ratio", "solution"
+]
+
+
+class CompactProseFixed(BaseModel):
+    """Conditions shared by every point of a series."""
+
+    solution: Optional[str] = None
+    solvent: Optional[str] = None
+    volume_ratio: Optional[list[int]] = None
+    peptide_concentration: Optional[float] = None
+    peptide_concentration_unit: Optional[str] = None
+    temperature: Optional[float] = None
+    ph: Optional[float] = None
+    incubation_period: Optional[int] = None
+
+
+class CompactProseSeries(BaseModel):
+    """One parameter varied over several values, with the observed outcome for each value."""
+
+    parameter: SeriesParameter = Field(description="The one condition that is varied.")
+    values: list[str] = Field(
+        description="Tested values in order, e.g. ['5', '7', '9'] (pH), ['7:3', '1:1'] (volume ratio)."
+    )
+    outcomes: list[Optional[PeptideAssemblyType]] = Field(
+        description="Observed outcome per value, same order and length as `values`."
+    )
+    fixed: CompactProseFixed = Field(default_factory=CompactProseFixed)
+    evidence: Optional[str] = Field(default=None, description=_LOCATION_TAG_DESC)
+
+
+class CompactProseSeriesRow(CompactProseRow):
+    """A peptide row that may also report series (one varied parameter + outcome per value)."""
+
+    series: list[CompactProseSeries] = Field(default_factory=list)
+
+
+class CompactProseSeriesResult(BaseModel):
+    """Compact prose output with series: conditions and/or series per peptide."""
+
+    rows: list[CompactProseSeriesRow] = Field(default_factory=list)
+
+
+def _series_value(parameter: str, raw: str) -> Any:
+    """Parse one series value; None if it cannot be read."""
+    text = str(raw).strip()
+    try:
+        if parameter == "solution":
+            return text or None
+        if parameter == "volume_ratio":
+            parts = [int(float(p)) for p in re.split(r"[:/]", text) if p.strip()]
+            return parts or None
+        number = float(re.findall(r"-?\d+(?:\.\d+)?", text)[0])
+        return int(number) if parameter == "incubation_period" else number
+    except (ValueError, IndexError):
+        return None
+
+
+def expand_series(series: CompactProseSeries) -> list[CompactProseCondition]:
+    """One condition per series value: fixed conditions + the varied value + its outcome."""
+    conditions = []
+    for i, raw in enumerate(series.values):
+        value = _series_value(series.parameter, raw)
+        if value is None:
+            continue
+        data = series.fixed.model_dump()
+        data[series.parameter] = value
+        data["type"] = series.outcomes[i] if i < len(series.outcomes) else None
+        conditions.append(CompactProseCondition(**data, evidence=series.evidence))
+    return conditions
+
+
+def _without_evidence(model: type[BaseModel], name: str, **overrides: Any) -> type[BaseModel]:
+    fields = {k: (f.annotation, f) for k, f in model.model_fields.items() if k != "evidence"}
+    fields.update(overrides)
+    return create_model(name, __doc__=model.__doc__, **fields)
+
+
+# Groundless variant (experiments only: AGENTS.md requires grounded production extractions).
+CompactProseConditionNoEvidence = _without_evidence(CompactProseCondition, "CompactProseConditionNoEvidence")
+CompactProseRowNoEvidence = _without_evidence(
+    CompactProseRow, "CompactProseRowNoEvidence",
+    conditions=(list[CompactProseConditionNoEvidence], Field(default_factory=list)),
+)
+CompactProseResultNoEvidence = create_model(
+    "CompactProseResultNoEvidence",
+    __doc__=CompactProseResult.__doc__,
+    rows=(list[CompactProseRowNoEvidence], Field(default_factory=list)),
+)
+
+
+_PROSE_ROW_EVIDENCE = ("sequence", "n_terminal", "c_terminal", "conjugate_partner", "chirality")
+_PROSE_CONDITION_EVIDENCE = (
+    "type", "temperature", "ph", "peptide_concentration", "solution", "solvent", "incubation_period",
+)
+
+
+_CONDITION_KEYS = (
+    "solution", "solvent", "volume_ratio", "peptide_concentration", "peptide_concentration_unit",
+    "temperature", "ph", "incubation_period",
+)
+
+
+def _merge_condition_fragments(
+    conds: list[tuple[dict[str, Any], dict[str, str]]],
+) -> list[tuple[dict[str, Any], dict[str, str]]]:
+    """Merge (values, per-field tags) conditions of one peptide that describe the same experiment.
+
+    Two conditions merge when no field conflicts (equal or empty on one side) and they share at
+    least one equal non-empty condition value (solution, pH, concentration, ...), or one side is
+    fully contained in the other (adds no information). Sharing only the outcome ``type`` with a
+    condition that has more values is otherwise not enough. Repeats until stable.
+    """
+    items = [(dict(v), dict(t)) for v, t in conds]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                a, b = items[i][0], items[j][0]
+                keys = set(a) | set(b)
+                if any(a.get(k) is not None and b.get(k) is not None and a[k] != b[k] for k in keys):
+                    continue
+                shared = any(a.get(k) is not None and a.get(k) == b.get(k) for k in _CONDITION_KEYS)
+                # Subsumed: every filled value of one side equals the other's (e.g. a bare
+                # {type: ribbon} next to a full ribbon condition) -> it adds nothing, merge away.
+                subsumed = all(v is None or b.get(k) == v for k, v in a.items()) or all(
+                    v is None or a.get(k) == v for k, v in b.items()
+                )
+                if not (shared or subsumed):
+                    continue
+                for k in keys:
+                    if a.get(k) is None and b.get(k) is not None:
+                        a[k] = b[k]
+                        if k in items[j][1]:
+                            items[i][1][k] = items[j][1][k]
+                del items[j]
+                merged = True
+                break
+            if merged:
+                break
+    return items
+
+
+def _is_vague_condition(values: dict[str, Any]) -> bool:
+    """No observed outcome, or an outcome without any tested condition value."""
+    return values.get("type") is None or not any(values.get(k) is not None for k in _CONDITION_KEYS)
+
+
+def compact_prose_to_entries(
+    result: BaseModel, merge_fragments: bool = False, drop_vague: bool = False
+) -> list[PeptideLLMEntry]:
+    """Unroll a CompactProseResult into one PeptideLLMEntry per (peptide, condition).
+
+    Every non-null field is grounded: peptide-level fields on the row's tag, condition fields on
+    the condition's tag (falling back to the row's tag). With ``merge_fragments``, conditions that
+    split one experiment across several items are merged first (see _merge_condition_fragments).
+    With ``drop_vague``, conditions without an outcome ``type`` or without any tested value are
+    dropped afterwards; a peptide whose conditions are all vague keeps its most complete one.
+    """
+    entries: list[PeptideLLMEntry] = []
+    for row in result.rows:
+        row_tag = getattr(row, "evidence", None)
+        conds = []
+        all_conditions = list(row.conditions) + [
+            c for series in getattr(row, "series", None) or [] for c in expand_series(series)
+        ]
+        for cond in all_conditions or [CompactProseCondition()]:
+            cond_tag = getattr(cond, "evidence", None) or row_tag
+            values = cond.model_dump(exclude={"evidence"})
+            tags = {f: cond_tag for f in _PROSE_CONDITION_EVIDENCE if values.get(f) is not None and cond_tag}
+            conds.append((values, tags))
+        if merge_fragments:
+            conds = _merge_condition_fragments(conds)
+        if drop_vague:
+            concrete = [c for c in conds if not _is_vague_condition(c[0])]
+            # Never drop a peptide entirely: keep its most complete condition instead.
+            conds = concrete or [max(conds, key=lambda c: sum(v is not None for v in c[0].values()))]
+        for cond_values, cond_tags in conds:
+            values: dict[str, Any] = {
+                "sequence": row.sequence,
+                "n_terminal": row.n_terminal,
+                "c_terminal": row.c_terminal,
+                "peptide_conjugate_mixture": row.peptide_conjugate_mixture,
+                "conjugate_partner": row.conjugate_partner,
+                "linear_cyclic": row.linear_cyclic,
+                "chirality": row.chirality,
+                "detection_method": row.detection_method,
+                "preparation_protocol": row.preparation_protocol,
+                **cond_values,
+            }
+            first_tag = next(iter(cond_tags.values()), None)
+            ev: dict[str, Optional[str]] = {}
+            for field in _PROSE_ROW_EVIDENCE:
+                if values.get(field) is not None:
+                    ev[field] = row_tag or first_tag
+            ev.update(cond_tags)
+            ev = {k: v for k, v in ev.items() if v is not None}
+            entries.append(PeptideLLMEntry(**values, evidence_span=EvidenceSpan(**ev) if ev else None))
+    return entries
 
 
 _TABLE_ATTACHED_RE = re.compile(

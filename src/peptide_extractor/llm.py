@@ -12,7 +12,13 @@ from pydantic import BaseModel
 
 from peptide_extractor.db.paper_metadata import PaperMetadata
 from peptide_extractor.env import load_env
-from peptide_extractor.loop_guard import LLMLoopError, find_repetition_loop
+from peptide_extractor.loop_guard import (
+    MIN_SEQUENCES_FOR_SHRINK_CHECK,
+    RETRY_MIN_KEEP,
+    LLMLoopError,
+    count_distinct_sequences,
+    find_repetition_loop,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +160,8 @@ class LLMController:
         self.model_options = dict(kwargs)
         if self._uses_loop_guard():
             self.model_options["loop_guard"] = self.loop_retries
+            # v2: truncated retries go to the fallback; new key so pre-fix cached retries are not reused.
+            self.model_options["loop_guard_retry_check"] = RETRY_MIN_KEEP
 
         if self.structured_output and provider != "ollama":
             try:
@@ -191,6 +199,7 @@ class LLMController:
         base_seed = getattr(self.llm, "seed", None) or 0
         attempts = 1 + max(0, self.loop_retries)
         last_reason = ""
+        looped_sequences = 0  # most distinct sequences seen in an aborted (looping) attempt
         for attempt in range(attempts):
             llm = self.llm if attempt == 0 else self.llm.model_copy(update={"seed": base_seed + 1000 * attempt + 1})
             text, checked = "", 0
@@ -204,7 +213,16 @@ class LLMController:
                     if loop_reason:
                         break
             if loop_reason is None:
+                found = count_distinct_sequences(text)
+                if looped_sequences >= MIN_SEQUENCES_FOR_SHRINK_CHECK and found < looped_sequences * RETRY_MIN_KEEP:
+                    # A re-seeded retry that stops early (e.g. 1 of 26 table peptides) parses fine
+                    # but loses most of the content: treat it like a loop so the fallback runs.
+                    raise LLMLoopError(
+                        f"{self.stage}: retry after loop returned {found} sequences, "
+                        f"looping attempt already had {looped_sequences}"
+                    )
                 return self.structured_output.model_validate_json(text)  # type: ignore[union-attr]
+            looped_sequences = max(looped_sequences, count_distinct_sequences(text))
             last_reason = loop_reason
             logger.warning(
                 f"[loop guard] {self.stage} ({self.model_name}) aborted after {len(text)} chars "

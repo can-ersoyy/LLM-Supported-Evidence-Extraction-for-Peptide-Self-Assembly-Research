@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -25,7 +26,11 @@ from peptide_extractor.agentic.schemas import (
 from peptide_extractor.db.peptide_entry import PeptideExtractionResult, PeptideLLMEntry
 from peptide_extractor.extraction import (
     LOCATION_GROUNDING_RULES,
+    CompactProseResult,
+    CompactProseResultNoEvidence,
+    CompactProseSeriesResult,
     TableExtractionResult,
+    compact_prose_to_entries,
     _format_shared_conditions_summary,
 )
 from peptide_extractor.llm import LLMController
@@ -68,6 +73,13 @@ def _role_llm_kwargs(config: AgenticExtractionConfig, role: str) -> dict[str, An
             kwargs["top_k"] = config.ollama_top_k
         if config.ollama_top_p is not None:
             kwargs["top_p"] = config.ollama_top_p
+        # Per-role overrides (e.g. one model for text, another for images); figure falls back
+        # to the table overrides.
+        overrides = config.ollama_role_options.get(role)
+        if overrides is None and role == "figure":
+            overrides = config.ollama_role_options.get("table")
+        for key, value in (overrides or {}).items():
+            kwargs["reasoning" if key == "think" else key] = value
     return kwargs
 
 
@@ -454,7 +466,15 @@ class ProseExtractorAgent:
             config,
             "prose",
             stage="prose",
-            structured_output=PeptideExtractionResult,
+            structured_output=(
+                PeptideExtractionResult
+                if not config.prose_compact_output
+                else CompactProseSeriesResult
+                if config.prose_series
+                else CompactProseResult
+                if config.prose_grounding
+                else CompactProseResultNoEvidence
+            ),
             system_prompt=_with_peptideminer_addendum(PROSE_EXTRACTOR_SYSTEM_PROMPT, config),
         )
 
@@ -466,16 +486,28 @@ class ProseExtractorAgent:
         filename: str = "paper.pdf",
         visual_entries_summary: str = "",
     ) -> PeptideExtractionResult:
-        if isinstance(paper_input, (bytes, Path)):
-            return retry_on_external_error(
+        def _call(content: Any) -> PeptideExtractionResult:
+            res = retry_on_external_error(
                 self.controller.extract_peptides,
-                paper_input,
+                content,
                 stream=self.config.stream,
                 filename=filename,
                 max_retries=self.config.max_retries,
                 retry_delay=self.config.retry_delay,
                 context=f"agentic prose extractor {filename}",
             )
+            if isinstance(res, (CompactProseResult, CompactProseResultNoEvidence, CompactProseSeriesResult)):
+                return PeptideExtractionResult(
+                    entries=compact_prose_to_entries(
+                        res,
+                        merge_fragments=self.config.prose_merge_fragments,
+                        drop_vague=self.config.prose_drop_vague,
+                    )
+                )
+            return res
+
+        if isinstance(paper_input, (bytes, Path)):
+            return _call(paper_input)
 
         if tables_extracted_separately:
             scope_note = (
@@ -505,15 +537,48 @@ class ProseExtractorAgent:
             f"Paper-wide Shared Conditions:\n{shared_summary}\n\n"
             f"Paper Text:\n{paper_input}"
         )
-        return retry_on_external_error(
-            self.controller.extract_peptides,
-            prompt_text,
-            stream=self.config.stream,
-            filename=filename,
-            max_retries=self.config.max_retries,
-            retry_delay=self.config.retry_delay,
-            context=f"agentic prose extractor {filename}",
-        )
+        if self.config.prose_compact_output:
+            prompt_text += (
+                "\n\nOUTPUT FORMAT (overrides the entry/evidence_span format above): list each peptide "
+                "ONCE under `rows` with its peptide-level fields and one `evidence` location tag; put every "
+                "tested condition (solution, pH, concentration, temperature, outcome `type`, ...) as one "
+                "item in that peptide's `conditions`, each with its own single `evidence` location tag. "
+                "Never repeat a peptide row or an identical condition."
+            )
+            if self.config.prose_series:
+                prompt_text += (
+                    " When the paper varies ONE parameter (pH, temperature, concentration, incubation "
+                    "time, volume ratio or solvent) and reports an outcome per value, write it as one "
+                    "`series` item instead of separate conditions: `parameter`, the tested `values` in "
+                    "order, the `outcomes` in the same order (one per value), the shared `fixed` "
+                    "conditions and one `evidence` tag. Use `conditions` only for single experiments."
+                )
+            if not self.config.prose_grounding:
+                prompt_text += " Do NOT output any location tags or evidence; the format has no fields for them."
+
+        per_call = self.config.prose_peptides_per_call
+        if not per_call or not registry or not registry.peptides:
+            return _call(prompt_text)
+
+        # One call per group of scouted peptides. The focus note goes AFTER the shared prefix
+        # (registry + paper text) so a local server can reuse its prompt cache across calls.
+        peptides = list(registry.peptides)
+        groups = [peptides[i : i + per_call] for i in range(0, len(peptides), per_call)]
+        prompts = [
+            f"{prompt_text}\n\n"
+            "FOCUS FOR THIS CALL: extract entries ONLY for the following registry peptide(s); "
+            "other peptides are handled by separate calls, do not emit entries for them. "
+            "Emit each distinct peptide/condition combination exactly once.\n"
+            f"{format_entity_registry_summary(group)}"
+            for group in groups
+        ]
+        workers = min(self.config.max_parallel_visual_calls, len(prompts))
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                results = list(pool.map(_call, prompts))
+        else:
+            results = [_call(p) for p in prompts]
+        return PeptideExtractionResult(entries=[e for r in results for e in r.entries])
 
 
 class TableExtractorAgent:

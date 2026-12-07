@@ -1,0 +1,11 @@
+name: ollama_prose_compact
+base: ollama_prose_split
+hypothesis: >
+  ollama_prose_split still looped on ~half the per-peptide prose calls: gemma repeats full entries
+  (all peptide fields + a whole evidence_span block each). The table-style compact format (each
+  peptide once, conditions listed under it, one location tag per condition) worked for gemma on
+  tables. Only the prose output format changes vs ollama_prose_split.
+corpus: prose2
+extraction:
+  agentic_config:
+    prose_compact_output: true

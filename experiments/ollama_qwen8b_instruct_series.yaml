@@ -1,0 +1,20 @@
+name: ollama_qwen8b_instruct_series
+base: ollama_prose_series
+hypothesis: >
+  Same fully local pipeline as ollama_prose_series, every role (scout, prose, table, figure) on
+  Qwen3-VL-8B-Instruct (Q8_0 GGUF from Hugging Face; dense 8B, vision, no thinking) instead of
+  gemma4:26b. Qwen's recommended Instruct sampling (temperature 0.7, top_p 0.8, top_k 20).
+  Smoke test: 73 tok/s, valid JSON. 1 paper, 1 repeat. Gemini fallback on loops stays on.
+notes: >
+  The default qwen3-vl:8b tag (thinking) was stopped: it thinks before every answer, ignores
+  think:false, and its thinking is invisible to the loop guard (run 1796652281, FAILED).
+corpus: "28767108"
+repeats: 1
+extraction:
+  agentic_config:
+    model_name: "hf.co/Qwen/Qwen3-VL-8B-Instruct-GGUF:Q8_0"
+    scout_model_name: "hf.co/Qwen/Qwen3-VL-8B-Instruct-GGUF:Q8_0"
+    table_model_name: "hf.co/Qwen/Qwen3-VL-8B-Instruct-GGUF:Q8_0"
+    ollama_temperature: 0.7
+    ollama_top_k: 20
+    ollama_top_p: 0.8

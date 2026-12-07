@@ -1,0 +1,9 @@
+name: ollama_prose_series_retryfix
+base: ollama_prose_series
+hypothesis: >
+  dev10 repeat 2 of ollama_prose_series collapsed (F1 0.29 vs 0.51) mainly because a re-seeded
+  retry after a loop was accepted even when it was truncated (20460796 table: 26 peptides -> 1).
+  The loop guard now sends such retries to the Gemini fallback. Expect both repeats near repeat 1,
+  with a few more fallback calls. All Ollama calls are fresh (cache key includes the new check).
+corpus: dev10
+repeats: 2

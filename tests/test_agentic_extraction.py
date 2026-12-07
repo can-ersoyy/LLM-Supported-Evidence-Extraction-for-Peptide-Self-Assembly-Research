@@ -1828,3 +1828,200 @@ def test_fully_local_config_guards_scout_and_prose_with_explicit_fallback(monkey
                                          scout_base_url="http://localhost:11435")
     assert EntityScoutAgent(scout_only).controller.fallback.provider == "google"
     assert ProseExtractorAgent(scout_only).controller.loop_guard is False
+
+
+def test_prose_split_per_peptide_makes_one_focused_call_per_group(monkeypatch):
+    from peptide_extractor.agentic.agents import ProseExtractorAgent
+    from peptide_extractor.agentic.schemas import AgenticExtractionConfig
+    from peptide_extractor.db.peptide_entry import PeptideExtractionResult, PeptideLLMEntry
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    registry = EntityRegistryResult(
+        peptides=[PeptideAlias(label=f"P{i}", sequence=seq) for i, seq in enumerate(["KLVFF", "VQIVYK", "FFH"])]
+    )
+
+    def run(per_call):
+        agent = ProseExtractorAgent(AgenticExtractionConfig(prose_peptides_per_call=per_call, max_parallel_visual_calls=1))
+        prompts: list[str] = []
+
+        def fake_extract(text, **kwargs):
+            prompts.append(text)
+            return PeptideExtractionResult(entries=[PeptideLLMEntry(sequence=f"C{len(prompts)}")])
+
+        agent.controller.extract_peptides = fake_extract
+        res = agent.run("Some paper text.", registry=registry, tables_extracted_separately=True)
+        return prompts, [e.sequence for e in res.entries]
+
+    # Default: one call for the whole paper, no focus note.
+    prompts, seqs = run(None)
+    assert len(prompts) == 1 and "FOCUS FOR THIS CALL" not in prompts[0] and seqs == ["C1"]
+
+    # Per peptide: 3 calls, each sharing the same prefix and naming only its own peptide.
+    prompts, seqs = run(1)
+    assert len(prompts) == 3 and seqs == ["C1", "C2", "C3"]
+    prefix = prompts[0].split("FOCUS FOR THIS CALL")[0]
+    for p, label in zip(prompts, ("P0", "P1", "P2")):
+        assert p.startswith(prefix)
+        focus = p.split("FOCUS FOR THIS CALL")[1]
+        assert f"label='{label}'" in focus and all(f"label='{o}'" not in focus for o in {"P0", "P1", "P2"} - {label})
+
+    # Groups of two: 2 calls.
+    assert len(run(2)[0]) == 2
+
+
+def test_compact_prose_unrolls_to_grounded_entries_and_groundless_variant():
+    from peptide_extractor.extraction import (
+        CompactProseCondition,
+        CompactProseResult,
+        CompactProseResultNoEvidence,
+        CompactProseRow,
+        compact_prose_to_entries,
+    )
+
+    res = CompactProseResult(rows=[CompactProseRow(
+        sequence="FFH", n_terminal="Fc", evidence="[sec-1/p-0/s-1]", detection_method=["SEM"],
+        conditions=[
+            CompactProseCondition(solution="H2O", ph=7.0, type="hydrogel", evidence="[sec-3/p-2/s-4]"),
+            CompactProseCondition(solution="PBS", temperature=60.0),  # no own tag -> row tag
+        ],
+    )])
+    entries = compact_prose_to_entries(res)
+    assert [(e.sequence, e.solution, e.detection_method) for e in entries] == [
+        ("FFH", "H2O", ["SEM"]), ("FFH", "PBS", ["SEM"])]
+    ev0, ev1 = entries[0].evidence_span, entries[1].evidence_span
+    assert ev0.sequence == ev0.n_terminal == "[sec-1/p-0/s-1]"
+    assert ev0.ph == ev0.solution == ev0.type == "[sec-3/p-2/s-4]"
+    assert ev1.temperature == ev1.solution == "[sec-1/p-0/s-1]" and ev1.ph is None
+
+    # Groundless: same rows without any tag fields; entries carry no evidence.
+    bare = CompactProseResultNoEvidence.model_validate(
+        {"rows": [{"sequence": "FFH", "conditions": [{"solution": "H2O", "ph": 7.0}]}]})
+    assert "evidence" not in str(CompactProseResultNoEvidence.model_json_schema())
+    (entry,) = compact_prose_to_entries(bare)
+    assert entry.ph == 7.0 and entry.evidence_span is None
+
+
+def test_prose_agent_picks_compact_schema_and_converts(monkeypatch):
+    from peptide_extractor.agentic.agents import ProseExtractorAgent
+    from peptide_extractor.agentic.schemas import AgenticExtractionConfig
+    from peptide_extractor.db.peptide_entry import PeptideExtractionResult
+    from peptide_extractor.extraction import CompactProseResult, CompactProseResultNoEvidence
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    assert ProseExtractorAgent(AgenticExtractionConfig()).controller.structured_output is PeptideExtractionResult
+    for grounding, schema in ((True, CompactProseResult), (False, CompactProseResultNoEvidence)):
+        agent = ProseExtractorAgent(AgenticExtractionConfig(prose_compact_output=True, prose_grounding=grounding))
+        assert agent.controller.structured_output is schema
+        prompts = []
+
+        def fake(text, **kw):
+            prompts.append(text)
+            return schema.model_validate({"rows": [{"sequence": "KLVFF", "conditions": [{"ph": 7.0}, {"ph": 3.0}]}]})
+
+        agent.controller.extract_peptides = fake
+        out = agent.run("text", registry=None)
+        assert isinstance(out, PeptideExtractionResult) and [e.ph for e in out.entries] == [7.0, 3.0]
+        assert "OUTPUT FORMAT" in prompts[0]
+        assert ("Do NOT output any location tags" in prompts[0]) is (not grounding)
+
+
+def test_compact_prose_merges_condition_fragments_only_when_compatible():
+    from peptide_extractor.extraction import (
+        CompactProseCondition as C,
+        CompactProseResult,
+        CompactProseRow,
+        compact_prose_to_entries,
+    )
+
+    row = CompactProseRow(sequence="FWK", n_terminal="Fmoc", evidence="[sec-1/p-0/s-1]", conditions=[
+        # Seen with gemma4 on 25694059: one experiment split over two sentences.
+        C(solution="acetonitrile/H2O", volume_ratio=[1, 1], ph=11.5, evidence="[sec-1/p-1/s-1]"),
+        C(type="hydrogel", peptide_concentration=7.0, peptide_concentration_unit="mg/ml", ph=11.5,
+          evidence="[sec-1/p-1/s-3]"),
+        C(type="none", ph=10.0, evidence="[sec-2/p-2/s-5]"),     # conflicts on pH -> separate
+        C(type="hydrogel", evidence="[sec-2/p-8/s-3]"),         # contained in the full gel -> merged
+        C(type="ribbon", evidence="[sec-2/p-8/s-4]"),           # contained in nothing -> separate
+        C(temperature=70.0, evidence="[sec-2/p-9/s-1]"),        # contained in nothing -> separate
+        C(type="none", ph=10.0, evidence="[sec-2/p-2/s-6]"),     # exact duplicate values -> merged
+    ])
+    res = CompactProseResult(rows=[row])
+
+    assert len(compact_prose_to_entries(res)) == 7  # off by default
+    merged = compact_prose_to_entries(res, merge_fragments=True)
+    assert [(e.type.value if e.type else None, e.ph) for e in merged] == [
+        ("hydrogel", 11.5), ("none", 10.0), ("ribbon", None), (None, None)]
+    gel = merged[0]
+    assert (gel.solution, gel.peptide_concentration) == ("acetonitrile/H2O", 7.0)
+    # Each field keeps the tag of the fragment it came from.
+    assert gel.evidence_span.solution == "[sec-1/p-1/s-1]"
+    assert gel.evidence_span.type == gel.evidence_span.peptide_concentration == "[sec-1/p-1/s-3]"
+    assert gel.evidence_span.n_terminal == "[sec-1/p-0/s-1]"
+
+
+def test_compact_prose_drop_vague_keeps_only_outcome_plus_condition():
+    from peptide_extractor.extraction import (
+        CompactProseCondition as C,
+        CompactProseResult,
+        CompactProseRow,
+        compact_prose_to_entries,
+    )
+
+    res = CompactProseResult(rows=[
+        CompactProseRow(sequence="FWK", conditions=[
+            C(type="fiber", ph=5.0), C(ph=7.0), C(type="tube"), C(temperature=70.0),
+        ]),
+        # Nothing concrete: the peptide is kept with its most complete condition.
+        CompactProseRow(sequence="FFH", conditions=[C(type="vesicle"), C(type="vesicle", temperature=25.0)]),
+    ])
+    assert len(compact_prose_to_entries(res)) == 6
+    kept = compact_prose_to_entries(res, drop_vague=True)
+    assert [(e.sequence, e.type.value, e.ph, e.temperature) for e in kept] == [
+        ("FWK", "fiber", 5.0, None), ("FFH", "vesicle", None, 25.0)]
+
+
+def test_prose_series_expands_by_position_and_agent_uses_series_schema(monkeypatch):
+    from peptide_extractor.agentic.agents import ProseExtractorAgent
+    from peptide_extractor.agentic.schemas import AgenticExtractionConfig
+    from peptide_extractor.extraction import CompactProseSeriesResult, compact_prose_to_entries
+
+    res = CompactProseSeriesResult.model_validate({"rows": [{
+        "sequence": "FWK", "conditions": [{"type": "hydrogel", "ph": 11.5}],
+        "series": [
+            {"parameter": "ph", "values": ["5", "pH 7.0", "x"], "outcomes": ["fiber", "ribbon", "tube"],
+             "fixed": {"solution": "acetonitrile/H2O", "peptide_concentration": 7.0}, "evidence": "[sec-2/p-3/s-1]"},
+            {"parameter": "volume_ratio", "values": ["7:3", "1/9"], "outcomes": ["vesicle"]},
+        ],
+    }]})
+    entries = compact_prose_to_entries(res)
+    got = [(e.type.value if e.type else None, e.ph, e.volume_ratio, e.solution) for e in entries]
+    assert got == [
+        ("hydrogel", 11.5, None, None),
+        ("fiber", 5.0, None, "acetonitrile/H2O"),
+        ("ribbon", 7.0, None, "acetonitrile/H2O"),          # unreadable value 'x' is skipped
+        ("vesicle", None, [7, 3], None),
+        (None, None, [1, 9], None),                          # no outcome for the 2nd value
+    ]
+    assert entries[1].evidence_span.ph == entries[1].evidence_span.type == "[sec-2/p-3/s-1]"
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    agent = ProseExtractorAgent(AgenticExtractionConfig(prose_compact_output=True, prose_series=True))
+    assert agent.controller.structured_output is CompactProseSeriesResult
+    prompts = []
+    agent.controller.extract_peptides = lambda text, **kw: prompts.append(text) or res
+    assert len(agent.run("text").entries) == 5 and "`series` item" in prompts[0]
+
+
+def test_ollama_role_options_override_sampling_per_role():
+    from peptide_extractor.agentic.agents import _role_llm_kwargs
+    from peptide_extractor.agentic.schemas import AgenticExtractionConfig
+
+    cfg = AgenticExtractionConfig(
+        provider="ollama", model_name="qwen-8b", table_model_name="gemma4:26b",
+        ollama_temperature=0.7, ollama_top_k=20, ollama_top_p=0.8, ollama_think=False,
+        ollama_role_options={"table": {"temperature": 1.0, "top_k": 64, "top_p": 0.95}},
+    )
+    prose, table, figure = (_role_llm_kwargs(cfg, r) for r in ("prose", "table", "figure"))
+    assert (prose["model_name"], prose["temperature"], prose["top_k"]) == ("qwen-8b", 0.7, 20)
+    assert (table["model_name"], table["temperature"], table["top_k"], table["top_p"]) == ("gemma4:26b", 1.0, 64, 0.95)
+    assert figure["temperature"] == 1.0 and figure["model_name"] == "gemma4:26b"  # falls back to table
+    assert prose["reasoning"] is False and table["reasoning"] is False

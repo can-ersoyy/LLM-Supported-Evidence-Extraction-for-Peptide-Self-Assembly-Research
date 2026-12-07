@@ -9,7 +9,7 @@ from langchain_core.messages import AIMessageChunk, HumanMessage
 from pydantic import BaseModel
 
 from peptide_extractor.llm import LLMController
-from peptide_extractor.loop_guard import LLMLoopError, find_repetition_loop
+from peptide_extractor.loop_guard import LLMLoopError, count_distinct_sequences, find_repetition_loop
 
 
 class _Points(BaseModel):
@@ -127,3 +127,47 @@ def test_detects_repeated_long_prose_entry():
     )
     assert len(entry) > 400
     assert find_repetition_loop('{"entries": [' + ", ".join([entry] * 10)) is not None
+
+
+# --------------------------------------------------------------------------------------
+# Truncated retry after a loop (20460796 table, dev10 07.12.2026: 26 peptides -> 1 on retry)
+# --------------------------------------------------------------------------------------
+
+_SEQS = ["AAA", "AAG", "AGA", "AGG", "AVA", "GAA", "GGA", "GVG"]
+_LOOP_AFTER_SEQS = (
+    '{"points": ['
+    + ", ".join(f'{{"sequence": "{s}", "type": "none"}}' for s in _SEQS)
+    + ", "
+    + ", ".join('{"sequence": "GVG", "type": "none"}' for _ in range(20))
+)
+
+
+def _seq_points(seqs):
+    return json.dumps({"points": [{"sequence": s, "type": "none"} for s in seqs]})
+
+
+class _TaggedFallback:
+    model_name = "gemini"
+
+    def _invoke(self, messages, callbacks=None):
+        return _Points(points=[{"from": "fallback"}])
+
+
+def test_count_distinct_sequences_on_truncated_text():
+    assert count_distinct_sequences(_LOOP_AFTER_SEQS) == len(_SEQS)
+    assert count_distinct_sequences('{"rows": [{"sequence": "ff"}, {"sequence": "FF"}, {"sequence": ""}') == 1
+
+
+def test_truncated_retry_after_loop_goes_to_fallback():
+    assert find_repetition_loop(_LOOP_AFTER_SEQS) is not None
+    outputs = {0: _LOOP_AFTER_SEQS, 1001: _seq_points(["GGG"])}
+    res = _controller(outputs, fallback=_TaggedFallback())._invoke([HumanMessage(content="x")])
+    assert res.points == [{"from": "fallback"}]
+    with pytest.raises(LLMLoopError, match="retry after loop returned 1 sequences"):
+        _controller(outputs)._invoke([HumanMessage(content="x")])
+
+
+def test_complete_retry_after_loop_is_kept():
+    outputs = {0: _LOOP_AFTER_SEQS, 1001: _seq_points(_SEQS[:5])}
+    res = _controller(outputs, fallback=_TaggedFallback())._invoke([HumanMessage(content="x")])
+    assert [p["sequence"] for p in res.points] == _SEQS[:5]

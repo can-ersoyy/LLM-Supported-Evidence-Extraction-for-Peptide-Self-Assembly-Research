@@ -1,0 +1,13 @@
+name: ollama_prose_paired
+base: ollama_prose_merge_v2
+hypothesis: >
+  In ollama_prose_compact gemma wrote series as alternating single-field items ({pH 5}, {type fiber},
+  {pH 7}, ...) instead of paired conditions, giving vague unmatched entries (precision ~55). The
+  compact prose instruction now has an explicit wrong/right example: one item = values + outcome.
+  Prompt change only (prose calls are new; scout/table/figure are cache hits). Merge stays on.
+corpus: prose2
+notes: >
+  Result (07.12.2026): F1 70.3 vs 68.0 (merge_v2), precision 58.7 vs 55.6, but loops came back
+  (7 per repeat, 6/16 prose calls fell back to Gemini, $0.0098/paper). Longer, more uniform
+  condition items are what gemma repeats. The wrong/right example was removed from the prompt
+  again afterwards; this spec's src.diff in data/experiments/ollama_prose_paired/ keeps it.

@@ -1,0 +1,9 @@
+name: ollama_prose_groundless
+base: ollama_prose_compact
+hypothesis: >
+  Ablation (not a production mode: AGENTS.md requires grounded entries). Same compact prose
+  format without any location tags, to measure how much grounding costs gemma in loops/quality.
+corpus: prose2
+extraction:
+  agentic_config:
+    prose_grounding: false

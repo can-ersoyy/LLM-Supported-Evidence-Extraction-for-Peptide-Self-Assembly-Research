@@ -290,6 +290,59 @@ class AgenticExtractionConfig(BaseModel):
         le=16,
         description="Table/figure calls of one paper run concurrently (results keep input order).",
     )
+    ollama_role_options: dict[Literal["scout", "prose", "table", "figure"], dict[
+        Literal["temperature", "top_k", "top_p", "num_ctx", "num_predict", "think"], float | int | bool
+    ]] = Field(
+        default_factory=dict,
+        description=(
+            "Per-role Ollama options overriding the ollama_* defaults, e.g. "
+            "{'table': {'temperature': 1.0, 'top_k': 64}} when tables run on another model "
+            "than prose. Figure falls back to table."
+        ),
+    )
+    prose_peptides_per_call: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "Split the prose stage into one call per N scouted peptides (None = one call for the "
+            "whole paper). Keeps each output short; small local models loop on long entry lists."
+        ),
+    )
+    prose_compact_output: bool = Field(
+        default=False,
+        description=(
+            "Prose stage writes the table-style compact format (each peptide once, its conditions "
+            "listed under it, one location tag per condition) instead of full entries."
+        ),
+    )
+    prose_merge_fragments: bool = Field(
+        default=False,
+        description=(
+            "Compact prose only: merge conditions of one peptide that split a single experiment "
+            "(no conflicting fields + at least one shared condition value) before unrolling."
+        ),
+    )
+    prose_series: bool = Field(
+        default=False,
+        description=(
+            "Compact prose only: rows may also report `series` (one varied parameter, its values "
+            "and the outcome per value), expanded into conditions in code."
+        ),
+    )
+    prose_drop_vague: bool = Field(
+        default=False,
+        description=(
+            "Compact prose only: drop conditions without an outcome type or without any tested "
+            "value (e.g. bare {type: tube} or {ph: 10}); applied after prose_merge_fragments."
+        ),
+    )
+    prose_grounding: bool = Field(
+        default=True,
+        description=(
+            "Experiments only: False drops the location tags from the compact prose format "
+            "(entries are then ungrounded, which AGENTS.md does not allow in production)."
+        ),
+    )
     table_gleaning_rounds: int = Field(
         default=0,
         ge=0,

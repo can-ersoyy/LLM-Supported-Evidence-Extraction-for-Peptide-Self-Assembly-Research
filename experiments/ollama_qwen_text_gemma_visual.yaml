@@ -1,0 +1,16 @@
+name: ollama_qwen_text_gemma_visual
+base: ollama_qwen8b_instruct_series
+hypothesis: >
+  Qwen3-VL-8B-Instruct was clean on scout/prose but looped on figures (6 loops, 3 Gemini
+  fallbacks on 28767108), while gemma4:26b handles tables/figures well. Combination: scout + prose
+  on Qwen (its sampling 0.7 / top_k 20 / top_p 0.8), tables + figures on gemma4 (1.0 / 64 / 0.95).
+  1 paper, 1 repeat. Gemini fallback on loops stays on and is counted.
+notes: >
+  Both models need to be resident on the server (~10 GB + ~18 GB) or Ollama swaps between them.
+corpus: "28767108"
+repeats: 1
+extraction:
+  agentic_config:
+    table_model_name: gemma4:26b
+    ollama_role_options:
+      table: {temperature: 1.0, top_k: 64, top_p: 0.95}

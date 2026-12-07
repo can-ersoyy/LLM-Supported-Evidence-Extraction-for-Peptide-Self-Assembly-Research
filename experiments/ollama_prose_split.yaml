@@ -1,0 +1,11 @@
+name: ollama_prose_split
+base: ollama_all
+hypothesis: >
+  ollama_all failed because gemma4 loops on the single whole-paper prose list (repeats after 2-7
+  distinct entries, 8/8 attempts). Splitting prose into one call per scouted peptide keeps each
+  output short. Scout/table/figure calls are cache hits from ollama_scout, so the difference to
+  ollama_scout@prose2 (Gemini prose) is the prose stage only. Loop fallbacks to Gemini are counted.
+corpus: prose2
+extraction:
+  agentic_config:
+    prose_peptides_per_call: 1

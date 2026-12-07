@@ -1,0 +1,11 @@
+name: ollama_prose_strict
+base: ollama_prose_merge_v2
+hypothesis: >
+  Most unmatched entries of ollama_prose_merge_v2 are vague prose conditions: an outcome without
+  any tested value ({type: tube}) or a value without an outcome ({ph: 10}, {temperature: 70}).
+  Dropping them should raise precision; the cost is recall where golden rows lack an outcome.
+  Post-processing only: all LLM calls are cache hits from ollama_prose_compact.
+corpus: prose2
+extraction:
+  agentic_config:
+    prose_drop_vague: true
