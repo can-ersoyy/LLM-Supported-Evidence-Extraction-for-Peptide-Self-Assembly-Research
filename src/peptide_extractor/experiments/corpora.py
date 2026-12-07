@@ -13,6 +13,10 @@ CORPORA: dict[str, tuple[str, ...]] = {
     "pm_test23": tuple(PEPTIDEMINER_TEST_PMIDS),
     # Two small dev papers that both contain assembling and `none` rows: end-to-end smoke check.
     "smoke2": ("25229206", "18052148"),
+    # Table-heavy (20460796: ~240-cell screening table) + figure-heavy (18052148): table/figure model swaps.
+    "visual2": ("20460796", "18052148"),
+    # Prose-heavy dev papers (most golden rows come from the text): scout/prose model swaps.
+    "prose2": ("25694059", "28767108"),
 }
 
 

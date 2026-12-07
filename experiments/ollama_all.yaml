@@ -1,0 +1,14 @@
+name: ollama_all
+base: ollama_scout
+hypothesis: >
+  Fully local: scout, prose, tables and figures on gemma4. The scout calls are identical to
+  ollama_scout (cache hits), so the difference to ollama_scout@prose2 is the prose stage only.
+  Gemini stays as loop fallback; fallback calls are counted, so "local" is measured honestly.
+corpus: prose2
+extraction:
+  agentic_config:
+    provider: ollama
+    model_name: gemma4:26b
+    base_url: http://localhost:11435
+    fallback_provider: google
+    fallback_model_name: gemini-3.5-flash-lite

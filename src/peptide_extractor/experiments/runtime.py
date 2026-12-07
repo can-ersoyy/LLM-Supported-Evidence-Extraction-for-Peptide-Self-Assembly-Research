@@ -58,8 +58,13 @@ def build_cache_key(
     messages: list[Any],
     schema: Optional[type[BaseModel]],
     sample_index: int,
+    model_options: Optional[dict[str, Any]] = None,
 ) -> str:
-    """Content-addressed key: identical inputs -> identical key; any prompt edit -> new key."""
+    """Content-addressed key: identical inputs -> identical key; any prompt edit -> new key.
+
+    ``model_options`` (e.g. Ollama ``reasoning`` / ``num_predict``) only enter the key when
+    non-empty, so keys of calls without extra options are unchanged.
+    """
     serialized_messages = [
         {"role": type(m).__name__, "content": _normalize_for_hash(getattr(m, "content", m))}
         for m in messages
@@ -72,6 +77,8 @@ def build_cache_key(
         "schema": schema.model_json_schema() if schema is not None else None,
         "sample_index": sample_index,
     }
+    if model_options:
+        payload["model_options"] = model_options
     raw = json.dumps(payload, sort_keys=True, default=str, ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
@@ -288,6 +295,7 @@ def invoke_with_runtime(
     messages: list[Any],
     schema: Optional[type[BaseModel]],
     callbacks: Optional[list[Any]] = None,
+    model_options: Optional[dict[str, Any]] = None,
 ) -> Any:
     """Run ``invoke(config)`` through the active runtime's cache and usage tracker.
 
@@ -314,6 +322,7 @@ def invoke_with_runtime(
             messages=messages,
             schema=schema,
             sample_index=runtime.sample_index,
+            model_options=model_options,
         )
         if runtime.cache_mode == CacheMode.READ_WRITE:
             hit = runtime.cache.get(key)  # type: ignore[union-attr]

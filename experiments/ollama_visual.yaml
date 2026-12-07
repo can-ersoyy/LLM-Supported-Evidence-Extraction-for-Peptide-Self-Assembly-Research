@@ -1,0 +1,30 @@
+name: ollama_visual
+base: table_split
+hypothesis: >
+  Table + figure (+ derender) calls are ~76% of cost on table/figure-heavy papers
+  (visual2: $0.137 of $0.181). Running only those calls on a self-hosted Ollama vision
+  model should cut cost to the scout/prose share, at some recall loss on dense tables/grids.
+  Scout/prose stay on gemini-3.5-flash-lite (cache hits).
+notes: >
+  Remote Ollama via localhost:11435. gemma4:26b (MoE, 8/128 experts) with thinking off:
+  ~85 tok/s text, 78/78 cells on 20460796 Table 2 in a direct probe. qwen3-vl:32b was too slow
+  (19 tok/s, thinking cannot be disabled on that tag). At temperature 0 gemma4 loops on
+  figure_derender (18052148 fig-1: endless empty points); with gemma's recommended sampling
+  (1.0 / top_k 64 / top_p 0.95) the same call returns 51 points. Loop guard + Gemini fallback
+  stay on as a safety net. Reference: table_split@visual2.
+corpus: visual2
+repeats: 2
+extraction:
+  agentic_config:
+    table_provider: ollama
+    table_model_name: gemma4:26b
+    table_base_url: http://localhost:11435
+    # figure_* fall back to table_* (provider, model, base_url)
+    ollama_think: false
+    ollama_temperature: 1.0            # greedy decoding makes gemma4 loop
+    ollama_top_k: 64
+    ollama_top_p: 0.95
+    # ollama_loop_guard / ollama_fallback default to true
+    ollama_num_ctx: 32768
+    ollama_num_predict: 16000          # big tables need > the 5000 default
+    max_parallel_visual_calls: 2       # one GPU: avoid queueing timeouts

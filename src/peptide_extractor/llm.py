@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from peptide_extractor.db.paper_metadata import PaperMetadata
 from peptide_extractor.env import load_env
+from peptide_extractor.loop_guard import LLMLoopError, find_repetition_loop
 
 logger = logging.getLogger(__name__)
 
@@ -75,9 +76,7 @@ def get_chat_model(
             base_url=base_url,
             model=target_model,
             temperature=temperature,
-            num_ctx=32000,
-            num_predict=5000,
-            **kwargs,
+            **{"num_ctx": 32000, "num_predict": 5000, **kwargs},
         )
 
     elif provider_clean in ("open_router", "openrouter", "open-router"):
@@ -120,9 +119,17 @@ class LLMController:
         base_url: Optional[str] = None,  # used for remote llm connection via ollama
         stream: bool = False,
         stage: Optional[str] = None,
+        loop_guard: bool = False,
+        loop_retries: int = 1,
+        fallback: Optional["LLMController"] = None,
         **kwargs: Any,
     ):
         self.provider = provider
+        # Ollama + structured output only: stream, abort on repetition loops, retry with a new
+        # seed ``loop_retries`` times, then hand the call to ``fallback`` (if given).
+        self.loop_guard = loop_guard
+        self.loop_retries = loop_retries
+        self.fallback = fallback
         self.temperature = temperature
         # Label used for per-stage usage accounting in experiment runs.
         self.stage = stage or (
@@ -143,6 +150,10 @@ class LLMController:
             **kwargs,
         )
         self.stream = stream
+        # Extra model parameters (e.g. Ollama reasoning/num_predict) change outputs -> part of cache key.
+        self.model_options = dict(kwargs)
+        if self._uses_loop_guard():
+            self.model_options["loop_guard"] = self.loop_retries
 
         if self.structured_output and provider != "ollama":
             try:
@@ -165,20 +176,78 @@ class LLMController:
         else:
             self.structured_llm = self.llm
 
+    def _uses_loop_guard(self) -> bool:
+        return (
+            getattr(self, "loop_guard", False)
+            and self.structured_output is not None
+            and (self.provider or "").lower().strip() in ("ollama", "langchain_ollama")
+        )
+
+    def _guarded_ollama_call(self, messages: List[BaseMessage], config: Optional[dict]) -> Any:
+        """Stream a schema-constrained Ollama call; abort + re-seed when the output loops."""
+        from peptide_extractor.experiments.runtime import current_runtime
+
+        schema = self.structured_output.model_json_schema()  # type: ignore[union-attr]
+        base_seed = getattr(self.llm, "seed", None) or 0
+        attempts = 1 + max(0, self.loop_retries)
+        last_reason = ""
+        for attempt in range(attempts):
+            llm = self.llm if attempt == 0 else self.llm.model_copy(update={"seed": base_seed + 1000 * attempt + 1})
+            text, checked = "", 0
+            loop_reason = None
+            for chunk in llm.stream(messages, config=config, format=schema):
+                piece = chunk.content if isinstance(chunk.content, str) else ""
+                text += piece
+                if len(text) - checked >= 256:
+                    checked = len(text)
+                    loop_reason = find_repetition_loop(text)
+                    if loop_reason:
+                        break
+            if loop_reason is None:
+                return self.structured_output.model_validate_json(text)  # type: ignore[union-attr]
+            last_reason = loop_reason
+            logger.warning(
+                f"[loop guard] {self.stage} ({self.model_name}) aborted after {len(text)} chars "
+                f"(attempt {attempt + 1}/{attempts}): {loop_reason}"
+            )
+            rt = current_runtime()
+            if rt is not None:
+                rt.usage.record(f"{self.stage}_loop", model=self.model_name or "")
+        raise LLMLoopError(f"{self.stage}: output kept looping ({last_reason})")
+
     def _invoke(self, messages: List[BaseMessage], callbacks: Optional[list] = None) -> Any:
         """Invoke the model; inside an experiment run, go through the cache + usage tracker."""
+        if self._uses_loop_guard():
+            try:
+                return self._invoke_once(
+                    messages, callbacks, lambda config: self._guarded_ollama_call(messages, config)
+                )
+            except LLMLoopError as exc:
+                if self.fallback is None:
+                    raise
+                logger.warning(f"[loop guard] {exc} -> falling back to {self.fallback.model_name}")
+                return self.fallback._invoke(messages, callbacks)
+        return self._invoke_once(
+            messages,
+            callbacks,
+            lambda config: (
+                self.structured_llm.invoke(messages, config=config)
+                if config is not None
+                else self.structured_llm.invoke(messages)
+            ),
+        )
+
+    def _invoke_once(self, messages: List[BaseMessage], callbacks: Optional[list], call: Any) -> Any:
         from peptide_extractor.experiments.runtime import (
             current_runtime,
             invoke_with_runtime,
         )
 
         if current_runtime() is None:
-            if callbacks:
-                return self.structured_llm.invoke(messages, config={"callbacks": callbacks})
-            return self.structured_llm.invoke(messages)
+            return call({"callbacks": callbacks} if callbacks else None)
 
         return invoke_with_runtime(
-            lambda config: self.structured_llm.invoke(messages, config=config),
+            call,
             stage=self.stage,
             provider=self.provider,
             model_name=self.model_name,
@@ -186,6 +255,7 @@ class LLMController:
             messages=messages,
             schema=self.structured_output,
             callbacks=callbacks,
+            model_options=getattr(self, "model_options", None),
         )
 
     def classify_paper(

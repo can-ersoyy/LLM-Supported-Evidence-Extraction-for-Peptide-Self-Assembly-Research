@@ -60,6 +60,13 @@ def test_cache_key_is_content_addressed():
     assert _key(model_name="other") != _key()
 
 
+def test_cache_key_model_options_only_count_when_set():
+    # No options / empty options -> same key as before the field existed (old cache stays valid).
+    assert _key(model_options=None) == _key() == _key(model_options={})
+    assert _key(model_options={"reasoning": False}) != _key()
+    assert _key(model_options={"reasoning": False}) != _key(model_options={"reasoning": True})
+
+
 def test_llm_cache_roundtrip(tmp_path):
     cache = LLMCache(tmp_path / "c.sqlite")
     assert cache.get("k") is None

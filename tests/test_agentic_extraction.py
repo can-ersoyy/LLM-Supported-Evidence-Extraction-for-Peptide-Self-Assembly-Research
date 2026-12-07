@@ -1746,3 +1746,85 @@ def test_figure_transcription_prompt_suffix():
     out = format_figure_transcription(t)
     assert "2 point(s)" in out and "x=10; y=0.2 -> uncoloured: clear solution" in out
     assert 'type: "none"' in out
+
+
+def test_role_llm_kwargs_route_table_and_figure_to_own_endpoint():
+    from peptide_extractor.agentic.agents import _role_llm_kwargs
+    from peptide_extractor.agentic.schemas import AgenticExtractionConfig
+
+    cfg = AgenticExtractionConfig(
+        provider="google",
+        model_name="gemini-3.5-flash-lite",
+        table_provider="ollama",
+        table_model_name="qwen3-vl:8b",
+        table_base_url="http://gpu-box:11434",
+        ollama_num_predict=16000,
+        ollama_think=False,
+    )
+    table = _role_llm_kwargs(cfg, "table")
+    figure = _role_llm_kwargs(cfg, "figure")
+    # Figure calls inherit the table model + endpoint when no figure override is set.
+    for kw in (table, figure):
+        assert kw["provider"] == "ollama"
+        assert kw["model_name"] == "qwen3-vl:8b"
+        assert kw["base_url"] == "http://gpu-box:11434"
+        assert kw["num_predict"] == 16000
+        assert kw["reasoning"] is False
+        assert "num_ctx" not in kw
+
+    plain = _role_llm_kwargs(AgenticExtractionConfig(provider="google", model_name="m"), "figure")
+    assert plain == {"provider": "google", "model_name": "m", "base_url": None}
+
+
+def test_visual_controller_guards_ollama_and_falls_back_to_main_model(monkeypatch):
+    from peptide_extractor.agentic.agents import FigureExtractorAgent, TableExtractorAgent
+    from peptide_extractor.agentic.schemas import AgenticExtractionConfig
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    cfg = AgenticExtractionConfig(
+        provider="google",
+        model_name="gemini-3.5-flash-lite",
+        table_provider="ollama",
+        table_model_name="gemma4:26b",
+        table_base_url="http://localhost:11435",
+        ollama_temperature=1.0,
+        ollama_top_k=64,
+        ollama_top_p=0.95,
+    )
+    table = TableExtractorAgent(cfg).controller
+    figure = FigureExtractorAgent(cfg).controller
+    for ctrl, stage in ((table, "table"), (figure, "figure")):
+        assert ctrl.loop_guard is True and ctrl.temperature == 1.0
+        assert ctrl.model_options["top_k"] == 64 and ctrl.model_options["loop_guard"] == 1
+        assert ctrl.fallback.model_name == "gemini-3.5-flash-lite"
+        assert ctrl.fallback.stage == f"{stage}_fallback" and ctrl.fallback.fallback is None
+
+    plain = TableExtractorAgent(AgenticExtractionConfig(provider="google", model_name="m")).controller
+    assert plain.loop_guard is False and plain.fallback is None and plain.temperature == 0.0
+    assert plain.model_options == {}
+
+
+def test_fully_local_config_guards_scout_and_prose_with_explicit_fallback(monkeypatch):
+    from peptide_extractor.agentic.agents import EntityScoutAgent, ProseExtractorAgent, TableExtractorAgent
+    from peptide_extractor.agentic.schemas import AgenticExtractionConfig
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    local = dict(provider="ollama", model_name="gemma4:26b", base_url="http://localhost:11435",
+                 ollama_temperature=1.0, ollama_think=False)
+    cfg = AgenticExtractionConfig(**local, fallback_provider="google", fallback_model_name="gemini-3.5-flash-lite")
+    for agent, stage in ((EntityScoutAgent, "scout"), (ProseExtractorAgent, "prose"), (TableExtractorAgent, "table")):
+        ctrl = agent(cfg).controller
+        assert ctrl.provider == "ollama" and ctrl.loop_guard is True and ctrl.temperature == 1.0
+        assert ctrl.model_options["reasoning"] is False
+        assert ctrl.fallback.provider == "google" and ctrl.fallback.stage == f"{stage}_fallback"
+
+    # Without an explicit non-Ollama fallback there is nothing to fall back to.
+    no_fb = EntityScoutAgent(AgenticExtractionConfig(**local)).controller
+    assert no_fb.loop_guard is True and no_fb.fallback is None
+
+    # Scout-only: scout on Ollama (own endpoint), prose stays on the paper-wide Gemini model.
+    scout_only = AgenticExtractionConfig(provider="google", model_name="gemini-3.5-flash-lite",
+                                         scout_provider="ollama", scout_model_name="gemma4:26b",
+                                         scout_base_url="http://localhost:11435")
+    assert EntityScoutAgent(scout_only).controller.fallback.provider == "google"
+    assert ProseExtractorAgent(scout_only).controller.loop_guard is False

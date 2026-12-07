@@ -4,3 +4,5 @@ models:
   gemini-3.5-flash-lite: {input_per_mtok: 0.3, output_per_mtok: 2.5}
   gemini-3.1-flash-lite: {input_per_mtok: 0.25, output_per_mtok: 1.5}
 #  gemma-4-31b-it:        {input_per_mtok: 0.0, output_per_mtok: 0.0}
+  # Ollama (self-hosted): marginal API cost 0, so $/paper shows the Gemini share only.
+  gemma4:26b:            {input_per_mtok: 0.0, output_per_mtok: 0.0}

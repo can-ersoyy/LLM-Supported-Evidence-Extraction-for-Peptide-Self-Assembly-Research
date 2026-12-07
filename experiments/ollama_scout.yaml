@@ -1,0 +1,12 @@
+name: ollama_scout
+base: ollama_visual
+hypothesis: >
+  Tables/figures on gemma4 were on par with flash-lite, but they were conditioned on the Gemini
+  scout's peptide registry. Moving the scout to gemma4 as well tests whether a small local model
+  can build that registry (aliases, caps, compound numbers) itself. Compare with ollama_visual@prose2.
+corpus: prose2
+extraction:
+  agentic_config:
+    scout_provider: ollama
+    scout_model_name: gemma4:26b
+    scout_base_url: http://localhost:11435

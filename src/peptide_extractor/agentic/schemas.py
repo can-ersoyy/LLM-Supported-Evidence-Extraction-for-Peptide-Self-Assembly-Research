@@ -190,10 +190,56 @@ class AgenticExtractionConfig(BaseModel):
     # Optional per-role model overrides (defaults fall back to provider/model_name)
     scout_provider: str | None = None
     scout_model_name: str | None = None
+    scout_base_url: str | None = None
     table_provider: str | None = None
     table_model_name: str | None = None
+    table_base_url: str | None = None
     figure_provider: str | None = None
     figure_model_name: str | None = None
+    figure_base_url: str | None = None
+    ollama_num_ctx: int | None = Field(
+        default=None,
+        description="Context window for Ollama table/figure calls (None = llm.py default 32000).",
+    )
+    ollama_num_predict: int | None = Field(
+        default=None,
+        description="Max output tokens for Ollama table/figure calls (None = llm.py default 5000).",
+    )
+    ollama_temperature: float | None = Field(
+        default=None,
+        description=(
+            "Sampling temperature for Ollama table/figure calls (None = 0.0 like all calls). Greedy "
+            "decoding makes small local models loop; vendor defaults (gemma: 1.0) avoid that."
+        ),
+    )
+    ollama_top_k: int | None = None
+    ollama_top_p: float | None = None
+    ollama_loop_guard: bool = Field(
+        default=True,
+        description=(
+            "Stream Ollama table/figure calls and abort on repetition loops, then retry once with a "
+            "new seed (see peptide_extractor.loop_guard)."
+        ),
+    )
+    fallback_provider: str | None = Field(
+        default=None,
+        description=(
+            "Model that takes over a call after the Ollama loop guard gave up (None = provider/model_name). "
+            "Needed when provider itself is Ollama; no fallback when it is an Ollama model too."
+        ),
+    )
+    fallback_model_name: str | None = None
+    ollama_fallback: bool = Field(
+        default=True,
+        description="If the retry loops as well, re-run that call on the fallback model (see fallback_provider).",
+    )
+    ollama_think: bool | None = Field(
+        default=None,
+        description=(
+            "Thinking mode for Ollama table/figure calls (ChatOllama `reasoning`): False turns hidden "
+            "reasoning off (much faster), None keeps the model default."
+        ),
+    )
     reviewer_provider: str | None = None
     reviewer_model_name: str | None = None
     reviewer_base_url: str | None = None

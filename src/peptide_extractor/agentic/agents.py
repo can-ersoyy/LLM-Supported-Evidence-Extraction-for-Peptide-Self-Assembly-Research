@@ -31,6 +31,88 @@ from peptide_extractor.extraction import (
 from peptide_extractor.llm import LLMController
 from peptide_extractor.utils import retry_on_external_error
 
+
+def _role_llm_kwargs(config: AgenticExtractionConfig, role: str) -> dict[str, Any]:
+    """provider / model / base_url (+ Ollama options) for one agent role.
+
+    Roles: scout, prose, table, figure. Figure falls back to the table settings; table,
+    scout and prose fall back to the paper-wide provider/model_name/base_url.
+    """
+    if role == "figure":
+        provider = config.figure_provider or config.table_provider or config.provider
+        model_name = config.figure_model_name or config.table_model_name or config.model_name
+        base_url = config.figure_base_url or config.table_base_url or config.base_url
+    elif role == "table":
+        provider = config.table_provider or config.provider
+        model_name = config.table_model_name or config.model_name
+        base_url = config.table_base_url or config.base_url
+    elif role == "scout":
+        provider = config.scout_provider or config.provider
+        model_name = config.scout_model_name or config.model_name
+        base_url = config.scout_base_url or config.base_url
+    elif role == "prose":
+        provider, model_name, base_url = config.provider, config.model_name, config.base_url
+    else:
+        raise ValueError(f"unknown role {role!r}")
+    kwargs: dict[str, Any] = {"provider": provider, "model_name": model_name, "base_url": base_url}
+    if provider.lower().strip() in ("ollama", "langchain_ollama"):
+        if config.ollama_num_ctx:
+            kwargs["num_ctx"] = config.ollama_num_ctx
+        if config.ollama_num_predict:
+            kwargs["num_predict"] = config.ollama_num_predict
+        if config.ollama_think is not None:
+            kwargs["reasoning"] = config.ollama_think
+        if config.ollama_temperature is not None:
+            kwargs["temperature"] = config.ollama_temperature
+        if config.ollama_top_k is not None:
+            kwargs["top_k"] = config.ollama_top_k
+        if config.ollama_top_p is not None:
+            kwargs["top_p"] = config.ollama_top_p
+    return kwargs
+
+
+def _is_ollama(provider: str | None) -> bool:
+    return (provider or "").lower().strip() in ("ollama", "langchain_ollama")
+
+
+def _role_controller(
+    config: AgenticExtractionConfig,
+    role: str,
+    *,
+    stage: str,
+    structured_output: type,
+    system_prompt: str,
+) -> LLMController:
+    """Controller for one agent role. On Ollama: loop guard + optional fallback model.
+
+    The fallback is ``fallback_provider``/``fallback_model_name`` if set, else the paper-wide
+    provider/model_name; there is none when that target is itself an Ollama model.
+    """
+    kwargs = _role_llm_kwargs(config, role)
+    is_ollama = _is_ollama(kwargs["provider"])
+    fallback_provider = config.fallback_provider or config.provider
+    fallback_model = config.fallback_model_name or config.model_name
+    fallback = None
+    if is_ollama and config.ollama_loop_guard and config.ollama_fallback and not _is_ollama(fallback_provider):
+        fallback = LLMController(
+            stage=f"{stage}_fallback",
+            provider=fallback_provider,
+            model_name=fallback_model,
+            base_url=None,
+            structured_output=structured_output,
+            system_prompt=system_prompt,
+            stream=config.stream,
+        )
+    return LLMController(
+        stage=stage,
+        **kwargs,
+        structured_output=structured_output,
+        system_prompt=system_prompt,
+        stream=config.stream,
+        loop_guard=is_ollama and config.ollama_loop_guard,
+        fallback=fallback,
+    )
+
 ENTITY_SCOUT_SYSTEM_PROMPT = f"""
 You are an expert peptide chemistry scout. Read the scientific paper text and extract TWO concise registries:
 1. `peptides`: EVERY experimentally studied peptide or compound alias in the paper.
@@ -322,14 +404,12 @@ class EntityScoutAgent:
 
     def __init__(self, config: AgenticExtractionConfig):
         self.config = config
-        self.controller = LLMController(
+        self.controller = _role_controller(
+            config,
+            "scout",
             stage="scout",
-            provider=config.scout_provider or config.provider,
-            model_name=config.scout_model_name or config.model_name,
             structured_output=EntityRegistryResult,
             system_prompt=ENTITY_SCOUT_SYSTEM_PROMPT,
-            base_url=config.base_url,
-            stream=config.stream,
         )
 
     def run(
@@ -370,14 +450,12 @@ class ProseExtractorAgent:
 
     def __init__(self, config: AgenticExtractionConfig):
         self.config = config
-        self.controller = LLMController(
+        self.controller = _role_controller(
+            config,
+            "prose",
             stage="prose",
-            provider=config.provider,
-            model_name=config.model_name,
             structured_output=PeptideExtractionResult,
             system_prompt=_with_peptideminer_addendum(PROSE_EXTRACTOR_SYSTEM_PROMPT, config),
-            base_url=config.base_url,
-            stream=config.stream,
         )
 
     def run(
@@ -443,14 +521,12 @@ class TableExtractorAgent:
 
     def __init__(self, config: AgenticExtractionConfig):
         self.config = config
-        self.controller = LLMController(
+        self.controller = _role_controller(
+            config,
+            "table",
             stage="table",
-            provider=config.table_provider or config.provider,
-            model_name=config.table_model_name or config.model_name,
             structured_output=TableExtractionResult,
             system_prompt=_with_peptideminer_addendum(SCOPED_TABLE_EXTRACTOR_SYSTEM_PROMPT, config),
-            base_url=config.base_url,
-            stream=config.stream,
         )
         self._glean_controller: LLMController | None = None
 
@@ -520,14 +596,12 @@ class TableExtractorAgent:
     ) -> TableExtractionResult:
         """Gleaning pass: re-read the table and return ONLY rows/cells missing from ``previous``."""
         if self._glean_controller is None:
-            self._glean_controller = LLMController(
+            self._glean_controller = _role_controller(
+                self.config,
+                "table",
                 stage="table_glean",
-                provider=self.config.table_provider or self.config.provider,
-                model_name=self.config.table_model_name or self.config.model_name,
                 structured_output=TableExtractionResult,
                 system_prompt=_with_peptideminer_addendum(SCOPED_TABLE_EXTRACTOR_SYSTEM_PROMPT, self.config),
-                base_url=self.config.base_url,
-                stream=self.config.stream,
             )
         lines = []
         for row in previous.rows:
@@ -564,14 +638,12 @@ class FigureExtractorAgent:
 
     def __init__(self, config: AgenticExtractionConfig):
         self.config = config
-        self.controller = LLMController(
+        self.controller = _role_controller(
+            config,
+            "figure",
             stage="figure",
-            provider=config.figure_provider or config.table_provider or config.provider,
-            model_name=config.figure_model_name or config.table_model_name or config.model_name,
             structured_output=TableExtractionResult,
             system_prompt=_with_peptideminer_addendum(SCOPED_FIGURE_EXTRACTOR_SYSTEM_PROMPT, config),
-            base_url=config.base_url,
-            stream=config.stream,
         )
         self._derender_controller: LLMController | None = None
 
@@ -584,14 +656,12 @@ class FigureExtractorAgent:
     ) -> FigureTranscription:
         """First pass of ``figure_derender``: transcribe every plotted point / grid cell."""
         if self._derender_controller is None:
-            self._derender_controller = LLMController(
+            self._derender_controller = _role_controller(
+                self.config,
+                "figure",
                 stage="figure_derender",
-                provider=self.config.figure_provider or self.config.table_provider or self.config.provider,
-                model_name=self.config.figure_model_name or self.config.table_model_name or self.config.model_name,
                 structured_output=FigureTranscription,
                 system_prompt=FIGURE_DERENDER_SYSTEM_PROMPT,
-                base_url=self.config.base_url,
-                stream=self.config.stream,
             )
         caption_block = caption_text.strip() if caption_text and caption_text.strip() else "(No caption provided)"
         blocks = [
