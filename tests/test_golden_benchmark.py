@@ -1,8 +1,11 @@
+import json
+
 import pytest
 
 from peptide_extractor.db import ExtractionMode, PeptideEntry
 from peptide_extractor.golden_benchmark import (
     PEPTIDEMINER_NUMERICAL_BOUNDS,
+    PEPTIDEMINER_PAPER_BASELINES_PATH,
     PEPTIDEMINER_TEST_PMIDS,
     SyntheticSamplingConfig,
     compare_runs,
@@ -302,7 +305,79 @@ def test_compare_runs_peptideminer_protocol():
     assert len(report.numerical_stats["temperature"].raw_errors) == 1
 
 
-def test_load_peptideminer_paper_baselines():
+def test_load_peptideminer_paper_baselines(tmp_path):
+    assert load_peptideminer_paper_baselines(tmp_path / "missing.json") == {}
+
+    baselines_file = tmp_path / "paper_baselines.json"
+    baselines_file.write_text(
+        json.dumps(
+            {
+                "baselines": {
+                    "PeptideMiner Pretrained (GPT-3.5)": [
+                        {
+                            "pmid": 18070345,
+                            "sequence": "FF",
+                            "type": "hydrogel",
+                            "n_terminal": "Fmoc",
+                            "c_terminal": "Free",
+                            "peptide_conjugate_mixture": "peptide",
+                            "conjugate_partner": None,
+                            "solution": "DMSO/PBS",
+                            "volume_ratio": "5/95",
+                            "ph": 7.0,
+                            "temperature": 37.0,
+                            "peptide_concentration": 5.0,
+                        }
+                    ],
+                    "PeptideMiner Fine-tuned (GPT-3.5)": [
+                        {
+                            "pmid": "18070345",
+                            "sequence": "KLVFF",
+                            "length": 5,
+                            "type": "fiber",
+                        }
+                    ],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    baselines = load_peptideminer_paper_baselines(baselines_file)
+    assert set(baselines.keys()) == {
+        "PeptideMiner Pretrained (GPT-3.5)",
+        "PeptideMiner Fine-tuned (GPT-3.5)",
+    }
+
+    pretrained = baselines["PeptideMiner Pretrained (GPT-3.5)"]
+    assert len(pretrained) == 1
+    assert pretrained[0].pmid == "18070345"
+    assert pretrained[0].sequence == "FF"
+    assert pretrained[0].length == 2
+    assert pretrained[0].type == "hydrogel"
+    assert pretrained[0].n_terminal == "Fmoc"
+    assert pretrained[0].c_terminal == "Free"
+    assert pretrained[0].solution == "DMSO/PBS"
+    assert pretrained[0].volume_ratio == "5/95"
+    assert pretrained[0].ph == 7.0
+    assert pretrained[0].temperature == 37.0
+    assert pretrained[0].peptide_concentration == 5.0
+    assert pretrained[0].extraction_mode == ExtractionMode.LLM
+    assert pretrained[0].model == "PeptideMiner Pretrained (GPT-3.5)"
+
+    finetuned = baselines["PeptideMiner Fine-tuned (GPT-3.5)"]
+    assert len(finetuned) == 1
+    assert finetuned[0].sequence == "KLVFF"
+    assert finetuned[0].length == 5
+    assert finetuned[0].extraction_mode == ExtractionMode.LLM
+    assert finetuned[0].model == "PeptideMiner Fine-tuned (GPT-3.5)"
+
+
+@pytest.mark.skipif(
+    not PEPTIDEMINER_PAPER_BASELINES_PATH.exists(),
+    reason="data/ submodule not checked out (paper_baselines.json missing)",
+)
+def test_load_peptideminer_paper_baselines_data_submodule():
     baselines = load_peptideminer_paper_baselines()
     assert "PeptideMiner Pretrained (GPT-3.5)" in baselines
     assert "PeptideMiner Fine-tuned (GPT-3.5)" in baselines
