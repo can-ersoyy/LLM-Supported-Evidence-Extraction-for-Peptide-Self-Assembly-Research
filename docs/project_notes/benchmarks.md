@@ -97,6 +97,7 @@ Let $P_M$ be the set of manual PMIDs, $P_L$ be the set of LLM PMIDs, and $P_{\te
 ### 3.1 Sequence-Level Metrics
 
 Define the unique `(pmid, sequence.upper())` sets on covered papers:
+
 $$S_M = \{(e.\text{pmid},\; \text{upper}(e.\text{sequence})) \mid e \in M_{\text{cov}}\}, \qquad S_L = \{(e.\text{pmid},\; \text{upper}(e.\text{sequence})) \mid e \in L,\; e.\text{pmid} \in P_{\text{cov}}\}$$
 
 $$\text{Sequence Recall} = \frac{|S_M \cap S_L|}{|S_M|}, \qquad \text{Sequence Precision} = \frac{|S_M \cap S_L|}{|S_L|}$$
