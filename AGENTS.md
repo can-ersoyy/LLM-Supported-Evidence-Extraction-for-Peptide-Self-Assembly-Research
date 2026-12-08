@@ -3,7 +3,7 @@
 This document is the authoritative developer and agent onboarding guide. Any AI agent, coding assistant, or developer working in this repository **must** read and follow these guidelines.
 
 > [!NOTE]
-> **Living Document Disclaimer**: This guide is continuously updated as research, empirical benchmarks, and system requirements evolve. Architectural decisions (such as LLM model selection, gateway providers, and parsing strategies) are iterative and subject to refinement. Always check recent git commits, issues, and the project tracker (`docs/todos.md`).
+> **Living Document Disclaimer**: This guide is continuously updated as research, empirical benchmarks, and system requirements evolve. Architectural decisions (LLM model selection, gateway providers, parsing strategies) are iterative. The detailed, topic-specific references live in `docs/project_notes/` (see §8); when this file and those notes disagree, check the code and recent git commits, then fix whichever is stale.
 
 ---
 
@@ -15,240 +15,276 @@ This document is the authoritative developer and agent onboarding guide. Any AI 
 
 ### 1.2 The Core Problem
 
-Experimental records on peptide self-assembly are scattered across tens of thousands of scientific publications spanning several decades. Crucial experimental variables—such as:
+Experimental records on peptide self-assembly are scattered across tens of thousands of scientific publications spanning several decades. Crucial experimental variables, such as:
 
 - Primary amino acid sequences and terminal caps ($N$-terminal / $C$-terminal modifications)
-- Environmental reaction conditions ($\text{pH}$, temperature, peptide concentration)
-- Solvent systems, co-solvent ratios, and buffer additives
+- Environmental conditions ($\text{pH}$, temperature, peptide concentration, incubation period)
+- Solutions, solvents, volume ratios, and conjugates / mixtures
 - Observed nanostructure morphology outcomes
 - Analytical detection methods ($\text{TEM}$, $\text{Cryo-EM}$, $\text{AFM}$, $\text{ThT}$, $\text{CD}$, $\text{NMR}$)
 - Preparation and dissolution protocols
 
-are embedded within unstructured prose, tables, captions, and supplementary materials. Existing databases (such as SAPDB, PeptideMiner, CPAD 2.0, and Cross-Beta DB) are fragmented, cover different scopes, use disparate schemas, and lack scalable automated literature curation.
+are embedded within unstructured prose, tables, figures, captions, and supplementary materials. Existing databases (SAPDB, PeptideMiner, CPAD 2.0, Cross-Beta DB, …) are fragmented, cover different scopes, use disparate schemas, and lack scalable automated literature curation.
 
 ### 1.3 The Ultimate Goals
 
-1. **Automated Scientific Literature Retrieval**: Query scientific APIs (NCBI PubMed/PMC, Europe PMC) to retrieve primary literature concerning 4–20mer peptide self-assembly.
-2. **Abstract-Level Relevance Screening**: Filter retrieved papers using title and abstract metadata before downloading full texts, avoiding wasteful bandwidth, storage, and LLM token usage.
-3. **Structured JATS/TEI XML Preprocessing**: Parse structured article XML/PDF of scientic papers into a common format (object tree)
-4. **LLM-Based Structured Extraction**: Employ large language models with schema-constrained outputs to extract normalized peptide assembly records grounded in location annotations matching original text content
-5. **Unified Curation Database**: Maintain an auditable relational database (SQLite via SQLModel/Alembic) of all processed papers and extracted peptide entities.
+1. **Automated Literature Retrieval**: Query scientific APIs (NCBI PubMed/PMC, Scopus, Europe PMC, OpenAlex) for primary literature on 4–20mer peptide self-assembly.
+2. **Abstract-Level Relevance Screening**: LLM-screen titles/abstracts before downloading full texts, saving bandwidth, storage, and tokens.
+3. **Structured Document Parsing**: Parse JATS XML (PMC) and PDFs (via GROBID → TEI XML) into one unified, addressable node tree.
+4. **LLM-Based Structured Extraction**: Extract normalized `PeptideEntry` records with schema-constrained outputs (single-pass, factored, direct-PDF, or multi-agent), each grounded in node-ID evidence spans.
+5. **Evaluation & Benchmarking**: Score extractions reference-free (completeness, groundedness) and against the golden dataset (precision/recall/F1, PeptideMiner protocol, audit-adjusted).
+6. **Unified Curation Database**: Maintain an auditable SQLite database (SQLModel + Alembic) of papers, screening verdicts, contents, extracted entries, evaluations, audits, and experiment runs.
 
 ---
 
 ## 2. System Architecture & Extraction Pipeline
 
-The end-to-end pipeline consists of five logical stages:
+Orchestration lives in `src/peptide_extractor/pipeline.py`, exposed through the Click CLI in `src/peptide_extractor/cli.py`. Full detail: [`docs/project_notes/architecture.md`](docs/project_notes/architecture.md).
 
 ```mermaid
-graph TD
-    subgraph 1. Retrieval Layer
-        A1[NCBI PubMed / PMC E-Utilities] --> B[RawProviderRecord]
-        A2[Europe PMC REST API] --> B
+flowchart TD
+    subgraph S1["1. Discovery & Metadata Cleaning"]
+        Q["Search Queries"] -->|"NCBIProvider / ScopusProvider"| RPR[("RawProviderRecord")]
+        RPR --> PM[("PaperMetadata<br/>(status: not_processed)")]
+        PM -->|"deduplicate_by_doi"| PM
+        PM -->|"find_abstracts_by_doi (OpenAlex)"| PM
+        PM -->|"remove_empty_abstract_title_papers"| PM
     end
 
-    subgraph 2. Ingestion & Screening
-        B --> C[parse_raw_search_records]
-        C --> D[(PaperMetadata in DB)]
-        D -->|status: NOT_PROCESSED| E{Abstract Screening}
-        E -->|No experimental self-assembly / Review| E1[status: DISCARD]
-        E -->|Contains 4-20mer self-assembly experiments| E2[status: USABLE]
+    subgraph S2["2. Abstract Relevance Screening"]
+        PM -->|"run_bulk_relevance_screening"| REL["LLMController<br/>(RelevanceResult / BulkRelevanceResults)"]
+        REL --> PR[("PaperRelevance")]
+        REL -->|"not relevant"| DISC["PaperStatus.DISCARD"]
+        REL -->|"relevant"| USABLE["PaperStatus.USABLE"]
     end
 
-    subgraph 3. Full-Text Fetching & Preprocessing
-        E2 --> F[Fetch Full Text JATS XML]
-        F --> G[(PaperContent in DB)]
-        G --> H[JATS XML Parser]
-        H -->|Strip references & boilerplate| I[Clean Methods, Results, Captions]
+    subgraph S3["3. Full-Text Retrieval & Storage"]
+        USABLE -->|"fetch_paper_fulltexts<br/>(PMC XML / OpenAlex PDF)"| AZ["Azure Blob Storage + local cache"]
+        MAN["Manual PDFs (ingest_manual_pdfs)"] --> AZ
+        AZ --> PC[("PaperContent (format: xml | pdf)")]
     end
 
-    subgraph 4. LLM Extraction Layer
-        I --> J[Prompt with Schema Constraints]
-        J --> K[LLM Extraction Engine]
-        K --> L[Extracted PeptideEntry + Evidence Span Summary]
-        L --> M[Verification & Normalization]
+    subgraph S4["4. Parsing & Extraction"]
+        PC -->|"parse_document (JATS / GROBID TEI)"| TREE["Unified Node Tree<br/>(sec / p / s / table / fig)"]
+        TREE -->|"to_llm_string / to_llm_blocks"| EXT["run_peptide_extraction<br/>(extraction.py / agentic/)"]
+        PC -->|"direct_pdf"| EXT
+        EXT --> PE[("PeptideEntry (extraction_mode: llm)")]
     end
 
-    subgraph 5. Persistence & Benchmarking
-        M --> N[(PeptideEntry in DB)]
-        N --> O[Golden Dataset Validator / Auditor]
-        O --> P[Precision / Recall Benchmark Metrics]
+    subgraph S5["5. Evaluation & Benchmarking"]
+        PE -->|"evaluate_extraction"| EE[("ExtractionEvaluation")]
+        PE -->|"audit_run_against_golden"| GDA[("GoldenDisagreementAudit")]
+        PE & GDA -->|"golden_benchmark.py"| GB["Golden / PeptideMiner reports<br/>(raw & audit-adjusted)"]
+        RUN[("ExtractionRun")] -.->|"experiment harness"| PE
     end
 ```
 
-### Pipeline Lifecycle Status (`PaperStatus`)
+### 2.1 Paper Lifecycle (`PaperStatus`, `DatasetSubset`)
 
-In `PaperMetadata`, each paper transitions through standardized lifecycle states:
+Defined in `src/peptide_extractor/db/paper_metadata.py`:
 
-- `NOT_PROCESSED`: Discovered record saved with metadata/abstract; awaiting screening.
-- `DISCARD`: Screened out based on title/abstract (e.g., review article, computational-only study, non-peptide system).
-- `USABLE`: Passed screening; queued for full-text retrieval.
+- `PaperStatus`: `not_processed` (after search ingestion) → `usable` (relevant, or golden-dataset paper) | `discard` (review, computational-only, intact full-length protein, …).
+- `DatasetSubset`: `golden_benchmark` (papers from the curated reference databases) | `scraped` (found by search queries).
+
+### 2.2 Extraction Methods
+
+`PeptideEntry.extraction_method` (`ExtractionMethod`): `text`, `multimodal_blocks`, `factored`, `direct_pdf`, `agentic`. The **agentic** pipeline is the current focus: `ExtractionOrchestrator` in `agentic/orchestrator.py` runs `EntityScoutAgent` → `ProseExtractorAgent` / `TableExtractorAgent` / `FigureExtractorAgent` → deterministic `chemistry_sandbox.py` validation/normalization → optional `ReviewerAgent` / `RefinerAgent`. Every knob is a field of `AgenticExtractionConfig` (`agentic/schemas.py`), including per-role provider/model overrides, Ollama sampling/loop-guard settings, table splitting, and figure derendering. See [`docs/project_notes/agentic_extraction.md`](docs/project_notes/agentic_extraction.md).
+
+### 2.3 LLM Providers
+
+`llm.py` (`LLMController`, `get_chat_model`) wraps LangChain chat models for **Google GenAI** (`google` / `google_genai`), **Ollama** (`ollama`, local/remote via `base_url`), and **OpenRouter**. Ollama calls are streamed through `loop_guard.py`, which aborts degenerate repetition loops and retries/falls back. Small local models need non-zero sampling temperature (greedy decoding makes them loop). See [`docs/project_notes/llm_methods.md`](docs/project_notes/llm_methods.md).
 
 ---
 
 ## 3. Repository Structure & Key Components
 
 ```
-/var/home/can/Documents/idp-docs/project/
-├── AGENTS.md                          # <-- YOU ARE HERE: Master AI onboarding & operational manual
-├── README.md                          # High-level project summary
-├── pyproject.toml                     # uv package configuration, dependencies, pytest settings
-├── uv.lock                            # Deterministic dependency lockfile
-├── alembic.ini                        # Alembic database migration config
-├── alembic/                           # Database migration scripts
-│   ├── env.py                         # SQLModel metadata & SQLite batch mode setup
-│   └── versions/                      # Migration revision history
-├── src/peptide_extractor/             # *** CORE PRODUCTION LIBRARY ***
-│   ├── __init__.py
-│   ├── schemas.py                     # Pydantic schemas (RawProviderRecord)
-│   ├── utils.py                       # Normalizers, deduplication, peptide length dictionary
-│   ├── providers.py                   # BaseProvider, NCBIProvider (EuropePMCProvider WIP)
-│   ├── pipeline.py                    # Pipeline orchestration scripts (golden dataset & query ingestion)
-│   ├── parsers/                       # JATS XML parsing & section extraction (upcoming)
-│   └── db/
-│       ├── __init__.py                # Database exports & session managers
-│       ├── database.py                # SQLModel engine, session contexts, get_engine()
-│       ├── paper_metadata.py          # PaperMetadata SQLModel (DOI, PMCID, PMID, status, subset)
-│       ├── paper_content.py           # PaperContent SQLModel (paper_id FK, format, raw_content)
-│       └── peptide_entry.py           # PeptideEntry SQLModel (WIP: target extraction schema)
-├── tests/                             # *** TEST SUITE (pytest) ***
-├── data/                              # Data directory (Git submodule: idp-data)
-│   ├── peptide-extractor.db           # Primary SQLite database (tracked via Alembic)
-├── docs/                              # Developer notes, queries & tutorials
-│   ├── plan.md                        # Overall project roadmap & design questions
-│   ├── todos.md                       # Task tracker
-│   ├── journal.md                     # Research logbook
-│   ├── paper-retrieval notes.md       # Search queries across PubMed, WoS, Scopus, EuropePMC
-│   ├── golden-dataset notes.md        # Database notes & column mappings
-│   └── project_notes/                 # Setup guides & tutorials
-│       ├── alembic_tutorial.md        # Step-by-step Alembic migration guide
-│       └── grobid_setup.md            # GROBID Docker & PDF preprocessing guide
+project/
+├── AGENTS.md                      # <-- YOU ARE HERE
+├── README.md                      # Project summary + documentation index + quick start
+├── pyproject.toml / uv.lock       # uv package config, dependencies, pytest settings
+├── .env.example                   # Required API keys / Azure settings (copy to .env)
+├── default_config.yaml            # Example YAML config for `run_pipeline`
+├── docker-compose.yml             # GROBID 0.8.1 service on localhost:8070
+├── alembic.ini, alembic/          # Migrations (env.py, versions/)
+├── .github/workflows/tests.yml    # CI: `uv sync --locked && uv run pytest` on every push
+├── src/peptide_extractor/         # *** CORE PRODUCTION LIBRARY ***
+│   ├── cli.py                     # Click CLI: run_pipeline, visualize, experiment <...>
+│   ├── pipeline.py                # Step orchestrators (search, relevance, fetch, extraction, evaluation, ...)
+│   ├── providers.py               # NCBIProvider, ScopusProvider, EuropePMCProvider, OpenAlexProvider, SemanticScholarProvider
+│   ├── parsers.py                 # JATS/TEI/PDF → Node tree (Root/Section/Paragraph/Sentence/Table/Image), GrobidClient
+│   ├── table_renderer.py          # PyMuPDF cropping of PDF tables/figures from GROBID coords
+│   ├── llm.py                     # LLMController, get_chat_model (Google / Ollama / OpenRouter)
+│   ├── loop_guard.py              # Repetition-loop detection for streamed Ollama output
+│   ├── relevance.py               # Abstract screening (screen_papers, bulk_screen_papers)
+│   ├── extraction.py              # Single-pass / factored / direct-PDF / agentic-routed extraction
+│   ├── agentic/                   # orchestrator.py, agents.py, schemas.py, chemistry_sandbox.py
+│   ├── evaluation.py              # Reference-free completeness & groundedness
+│   ├── golden_benchmark.py        # Golden P/R/F1, PeptideMiner protocol, audit-adjusted scoring, DEV/PM PMID sets
+│   ├── golden_auditor.py          # Evidence-grounded LLM/VLM adjudication of golden disagreements
+│   ├── golden_dataset_utils.py    # Golden dataset ingestion helpers (data/golden_dataset_final.csv)
+│   ├── experiments/               # Experiment harness: spec, runner, runtime (LLM cache), scoring, compare, corpora, cli
+│   ├── visualization.py           # Matplotlib/Seaborn plots over all tables
+│   ├── azure_storage.py           # Blob upload/download with local caching
+│   ├── schemas.py                 # Relevance schemas (RelevanceResult, BulkRelevanceResults)
+│   ├── env.py, logging_utils.py, utils.py
+│   ├── old_prompts.py             # Archived prompts (not used by the live pipeline)
+│   └── db/                        # SQLModel tables (see §4.2) + database.py (engine/sessions)
+├── tests/                         # pytest suite (one test_*.py per module)
+├── experiments/                   # Experiment YAML specs, prices.yaml, local overnight run scripts
+├── data/                          # Git submodule (idp-data)
+│   ├── peptide-extractor.db       # Primary SQLite DB (Alembic-managed)
+│   ├── sync_db.py                 # Pull/push the DB to Azure Blob Storage
+│   ├── golden_dataset_final.csv   # Golden dataset (ground truth)
+│   ├── literature/                # Raw source databases (cpad-2.0, cross-beta, amylobase, ...)
+│   ├── cache/                     # llm_cache.sqlite, cached pdf/ and xml/
+│   ├── experiments/               # Experiment harness outputs
+│   └── logs/
+└── docs/
+    ├── project_notes/             # *** Technical reference docs (see §8) ***
+    ├── personal_notes/            # plan.md, journal.md, paper-retrieval / golden-dataset / extraction notes
+    ├── seminar_notes/             # Weekly seminar notes
+    ├── presentations/, system_design/, diagram_scripts/
+    └── audit_report_v3.{md,csv}
 ```
 
 ---
 
 ## 4. Data Dictionaries & Standards
 
-### 4.1 Standard 17-Column Schema (`golden_dataset_initial.csv`) & `PeptideEntry`
+### 4.1 `PeptideEntry` fields (`db/peptide_entry.py`) & golden dataset
 
-The properties in `golden_dataset_initial.csv` form the direct fields of extracted `PeptideEntry` objects, complemented by foreign-key lineage and evidence span summaries:
+The golden dataset (`data/golden_dataset_final.csv`) has 19 columns: `sequence, length, type, n_terminal, c_terminal, temperature, ph, peptide_concentration, solution, solvent, volume_ratio, incubation_period, peptide/conjugate/mixture, conjugate_partner, linear/cyclic, detection_method, preparation_protocol, pmid, database`. They map onto `PeptideEntry` as follows (`/` in CSV names becomes `_`):
 
-| Column / Property Name                       | Type        | Description                                        | Example Values                                                                                                                 |
-| :------------------------------------------- | :---------- | :------------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------- |
-| `sequence`                                 | String      | Uppercase single-letter amino acid code            | `FF`, `KLVFF`, `VQIVYK`, `AANFLVH`                                                                                     |
-| `length`                                   | Integer     | Sequence length in residues                        | `2` to `43` (Target range: 4–20mer)                                                                                       |
-| `peptide_name`                             | String      | Common chemical name or parent protein             | `Fmoc-Phe-Phe`, `Alpha-synuclein`                                                                                          |
-| `is_aggregated`                            | String      | Binary aggregation label:`'yes'` or `'no'`     | `yes`, `no`                                                                                                                |
-| `type`                                     | String      | Morphological outcome (10 canonical classes)       | `hydrogel`, `fiber`, `tube`, `nanosphere`, `ribbon`, `vesicle`, `particle`, `organogel`, `amyloid`, `none` |
-| `n_terminal`                               | String      | N-terminal cap or residue                          | `Fmoc`, `Boc`, `Acetylation`, `Free`                                                                                   |
-| `c_terminal`                               | String      | C-terminal cap or residue                          | `Free`, `Amidation`, `Methyl ester`                                                                                      |
-| `temperature`                              | String      | Reaction temperature with unit                     | `25 °C`, `37 °C`, `Room temperature`                                                                                  |
-| `ph`                                       | String      | Solution pH                                        | `7`, `7.4`, `8.0`                                                                                                      |
-| `peptide_concentration`                    | String      | Normalized concentration in`mg/ml`               | `5.025 mg/ml`, `0.2 mg/ml`                                                                                             |
-| `solution_system`                          | String      | Primary solvent or buffer                          | `DMSO/PBS`, `H2O`, `Aqueous Buffer`                                                                                    |
-| `solvent_ratio`                            | String      | Mixing ratio ($v/v$) or `'1'` for neat         | `5/95`, `10/90`, `1`                                                                                                   |
-| `solvent_env`                              | String      | Complete solvent description & additives           | `DMSO/PBS (5/95); Dispersion medium= PBS 1x`                                                                                 |
-| `detection_method`                         | String      | Characterization techniques used                   | `Cryo-EM`, `TEM`, `Confocal Microscopy`, `ThT`                                                                         |
-| `preparation_protocol`                     | String      | Step-by-step sample preparation                    | `Lyophilized peptide dissolved in DMSO...`                                                                             |
-| `pmid`                                     | String      | Semicolon-separated PubMed IDs                     | `18070345`, `18052148`                                                                                                     |
-| `databases`                                | String      | Ground-truth provenance sources                    | `SAPDB; PeptideMiner`, `Cross-Beta`, `CPAD-2.0`                                                                          |
-| `chirality`                                | String      | Peptide stereochemistry / chirality                | `l`, `d`, `heterochiral`, `racemic`, `achiral`                                                                            |
-| **`paper_id`** *(DB FK)*           | Integer     | Foreign key linking to`paper_metadata.id`        | `1`, `42`                                                                                                                  |
-| **`evidence_span`** *(Extraction)* | Text / JSON | Location annotation from the original text content | `{"sequence": "[sec-0/p-2/s-3]", "solution": "[sec-5/sec-3/p-5/table-3/row-2"]...} `                                         |
+| Field | Type | Notes / allowed values |
+| :--- | :--- | :--- |
+| `sequence` | str | Uppercase single-letter amino acid code (`KLVFF`, `VQIVYK`) |
+| `length` | int | Residues; target 4–20 (benchmark data also has di-/tri-peptides and longer) |
+| `type` | str? | `PeptideAssemblyType`: `hydrogel`, `fiber`, `tube`, `nanosphere`, `ribbon`, `vesicle`, `particle`, `organogel`, `amyloid`, `none` |
+| `n_terminal` / `c_terminal` | str? | Caps/modifications (`Fmoc`, `Acetylation`, `Amidation`, `Free`, …) |
+| `temperature` | float? | °C |
+| `ph` | float? | |
+| `peptide_concentration` | float? | Normalized numeric concentration |
+| `incubation_period` | float? | |
+| `solution` / `solvent` / `volume_ratio` | str? | Solution/buffer, solvent, mixing ratio |
+| `peptide_conjugate_mixture` | str? | `PeptideConjugateMixture`: `peptide`, `conjugate`, `mixture` |
+| `conjugate_partner` | str? | |
+| `linear_cyclic` | str? | `PeptideLinearity`: `linear`, `cyclic` |
+| `chirality` | str? | Stereochemistry (`l`, `d`, `heterochiral`, …); not in the golden CSV |
+| `detection_method`, `preparation_protocol` | str? | |
+| `pmid`, `database` | str | Source paper; provenance database for golden rows |
+| `evidence_span` | JSON text | Per-field node-ID locations (`EvidenceSpan`), e.g. `{"sequence": "sec-1/p-2/s-3", ...}` |
+| `paper_id` | FK | → `paper_metadata.id` |
+| `extraction_mode` | enum | `manual` (golden, `run_identifier=0`) or `llm` |
+| `extraction_method`, `model`, `run_identifier` | | Extraction provenance; `run_identifier` links to `extraction_run` |
 
 > [!NOTE]
-> Missing or unmentioned experimental variables are left empty/null (`None` / optional types) rather than populated with legacy placeholders such as `'NP'`.
+> Missing or unmentioned experimental variables are left `None`, never filled with placeholders such as `'NP'`.
+
+### 4.2 Database tables (`src/peptide_extractor/db/`)
+
+`raw_provider_record`, `paper_metadata`, `paper_relevance`, `paper_content` (pointer to Azure `blob_url` / `pdf_url`, not raw content), `peptide_entry`, `extraction_evaluation`, `golden_disagreement_audit`, `extraction_run` (experiment registry: spec, corpus, git SHA, tokens, cost, metrics).
+
+### 4.3 Benchmark corpora (`experiments/corpora.py`)
+
+`dev10` (fast iteration set, 530 golden rows), `pm_test23` (held-out PeptideMiner test set), and the 2-paper `smoke2`, `visual2`, `prose2`. An inline comma-separated PMID list also works.
 
 ---
 
 ## 5. Development Workflow & Commands
 
-### 5.1 Environment & Package Management
+### 5.1 Environment
 
-Development and execution MUST be performed inside the `idp-dev` Distrobox container where `uv`, Python, and system dependencies are configured.
+Development and execution MUST be performed inside the `idp-dev` Distrobox container, from the project root.
 
 ```bash
-# Enter the development container
-distrobox enter idp-dev
-
-# Or run commands directly via distrobox
-distrobox enter idp-dev -- uv run pytest
-
-# Run tests with coverage
+distrobox enter idp-dev                                   # interactive
+distrobox enter idp-dev -- uv run pytest                  # run tests
 distrobox enter idp-dev -- uv run pytest --cov=peptide_extractor
-
-# Run a script inside the environment
-distrobox enter idp-dev -- uv run python src/peptide_extractor/pipeline.py
 ```
 
-### 5.2 Database Migrations (Alembic + SQLModel)
+Copy `.env.example` to `.env` and fill in `NCBI_API_KEY`, `SCOPUS_API_KEY`, `OPEN_ALEX_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, and the Azure settings. PDF parsing needs GROBID: `docker compose up -d grobid` (`localhost:8070`, see [`grobid_setup.md`](docs/project_notes/grobid_setup.md)).
 
-**Never** modify database tables in `data/papers.db` directly. All schema changes must go through Alembic.
-See detailed instructions in [`docs/project_notes/alembic_tutorial.md`](docs/project_notes/alembic_tutorial.md).
+### 5.2 Running the pipeline
 
 ```bash
-# 1. After updating an SQLModel model in src/peptide_extractor/db/
-uv run alembic revision --autogenerate -m "describe changes here"
-
-# 2. Inspect the generated migration script in alembic/versions/
-
-# 3. Apply the migration
-uv run alembic upgrade head
-
-# 4. Check current revision
-uv run alembic current
+uv run python -m peptide_extractor.cli run_pipeline --config default_config.yaml
+uv run python -m peptide_extractor.cli visualize --model peptide_entry --operation peptide_column_completion --format png
 ```
+
+Steps: `search`, `deduplicate`, `find_abstracts`, `clean_empty`, `relevance`, `fetch_fulltext`, `extraction`, `evaluation`, `visualization` (config fields in [`architecture.md` §3](docs/project_notes/architecture.md#3-cli--yaml-configuration)).
 
 ### 5.3 Extraction Experiments
 
-Evaluate extraction changes with the experiment harness, not ad-hoc scripts: a YAML spec in `experiments/`, then `uv run python -m peptide_extractor.cli experiment run|list|diff|plot`. LLM responses are cached (`data/cache/llm_cache.sqlite`), runs are registered in the `extraction_run` table, and outputs go to `data/experiments/`. See [`docs/project_notes/experiment_harness.md`](docs/project_notes/experiment_harness.md).
-
-### 5.4 Golden Dataset Validation
-
-To verify the integrity of the benchmark data against raw source databases:
+Evaluate extraction changes with the experiment harness, not ad-hoc scripts: write a YAML spec in `experiments/` (usually `base:` the current reference experiment and change one thing), then:
 
 ```bash
-uv run python data/literature/golden_dataset_validator.py
+uv run python -m peptide_extractor.cli experiment run experiments/<spec>.yaml [--corpus smoke2|dev10|pm_test23] [--repeats N]
+uv run python -m peptide_extractor.cli experiment list|diff|plot|rescore|audit|register-legacy
 ```
+
+LLM responses are cached (`data/cache/llm_cache.sqlite`), runs are registered in the `extraction_run` table, and outputs go to `data/experiments/`. Commit code before a run you want to keep (`git_dirty` flags runs made with uncommitted `src/` changes). Record kept results in the experiment log in [`experiment_harness.md` §10](docs/project_notes/experiment_harness.md#10-experiment-log).
+
+### 5.4 Database Migrations (Alembic + SQLModel)
+
+**Never** modify tables in `data/peptide-extractor.db` directly. All schema changes go through Alembic ([`alembic_tutorial.md`](docs/project_notes/alembic_tutorial.md)):
+
+```bash
+uv run alembic revision --autogenerate -m "describe changes here"   # after editing a model in db/
+# inspect the generated script in alembic/versions/
+uv run alembic upgrade head
+uv run alembic current
+```
+
+The DB is shared through Azure Blob Storage: `uv run python data/sync_db.py pull|push`.
+
+### 5.5 Benchmarking against the golden dataset
+
+Use `golden_benchmark.py` (strict 1-to-1 P/R/F1, `diagnose_run_per_pmid`, PeptideMiner protocol, `benchmark_run_with_audit`) and `golden_auditor.py` (`audit_run_against_golden`), normally via `experiment run` / `rescore` / `audit`. See [`benchmarks.md`](docs/project_notes/benchmarks.md) and [`golden_auditor.md`](docs/project_notes/golden_auditor.md).
 
 ---
 
-## 6. Immediate Roadmap & Current Tasks
+## 6. Current Status & Open Work
 
-Based on the project tracker (`docs/todos.md`), the active milestones are:
+Implemented: NCBI/Scopus/Europe PMC/OpenAlex providers, abstract screening, full-text fetching with Azure storage, JATS/TEI/PDF parsing, the `PeptideEntry` schema, all extraction methods including the multi-agent pipeline, reference-free evaluation, golden/PeptideMiner benchmarking, the disagreement auditor, and the experiment harness.
 
-1. **Implement `EuropePMCProvider`**:
-   - Complete the provider in `src/peptide_extractor/providers.py` implementing `search_by_query`, `search_by_ids`, `parse_raw_search_records`, and `fetch`.
-   - Write comprehensive unit tests in `tests/test_europe_pmc_provider.py` mirroring `test_ncbi_provider.py`.
-2. **Implement JATS XML Parser (`src/peptide_extractor/parsers/xml_parser.py`)**:
-   - Parse structured XML into clean section buckets (`methods`, `results`, `captions`).
-   - Strip references (`<ref-list>`), acknowledgments, and boilerplate to conserve LLM token budget.
-   - Provide a clean helper to assemble prompt-ready context text.
-3. **Formalize `PeptideEntry` SQLModel Schema**:
-   - Implement `src/peptide_extractor/db/peptide_entry.py` incorporating the 17 golden dataset properties plus `paper_id` FK and `evidence_span` summary.
-   - Generate and apply an Alembic migration.
-4. **Implement Abstract Screening Layer**:
-   - Introduce a screening step to triage discovered papers (`PaperStatus.NOT_PROCESSED` $\rightarrow$ `USABLE` or `DISCARD`) based on title and abstract heuristics or small models.
-5. **Design LLM Extraction Module**:
-   - Select model provider/gateway (evaluation of local vs commercial LLM APIs).
-   - Constrain outputs using structured schemas (Pydantic / Instructor) to extract `PeptideEntry` and textual evidence summaries.
-   - Benchmark end-to-end extraction against the golden dataset papers in `data/papers.db` and measure precision/recall.
+Active work (see `docs/project_notes/experiment_harness.md` §10–11, `docs/personal_notes/plan.md`, and the latest `docs/seminar_notes/`):
+
+- Improving agentic extraction quality on `dev10` / `pm_test23` (current Gemini reference experiment: `table_split`).
+- Running the agentic pipeline on **local models** via Ollama (e.g. `gemma4:26b`; `experiments/ollama_*.yaml`, `run_dev10_local.sh`, `run_pm23_local.sh`): sampling settings, loop guard, mixed local/Gemini role assignments.
+- Recovering missed `none` (non-assembling) rows, especially from figures and large screening tables.
 
 ---
 
 ## 7. Mandatory Rules for AI Agents
 
-When contributing to this repository, AI agents must strictly adhere to the following guardrails:
-
 > [!IMPORTANT]
-> 1. **Do Not Break Tests**: Always execute tests inside the container (`distrobox enter idp-dev -- uv run pytest`) before and after modifying code. All tests must pass.
-> 2. **Focus Production Code in `src/peptide_extractor/`**: All production parsers, providers, schemas, and models belong directly in `src/peptide_extractor/` accompanied by dedicated unit tests in `tests/`. Do not introduce ad-hoc scratch directories into the repository root.
-> 3. **Always Use Alembic for Database Changes**: Any modification to tables or fields in `src/peptide_extractor/db/` requires an Alembic revision (`alembic revision --autogenerate`) and upgrade (`alembic upgrade head`).
-> 4. **Respect External API Rate Limits**:
->    - NCBI Entrez: Always supply `api_key`, batch queries (100–150 IDs per request), and respect rate limits (sleep `0.1s - 0.2s` between calls).
->    - Europe PMC: Use cursor pagination with appropriate delays.
-> 5. **Preserve Biochemical Conventions**:
->    - Amino acid sequences are strictly uppercase single-letter codes (`A-Z`).
->    - Target oligopeptides are 4–20 amino acids (though synthetic benchmark peptides may include di-/tri-peptides).
->    - Differentiate between `$N$-terminal` / `$C$-terminal` modifications and sequence residue endpoints (`start_pos`, `end_pos`).
-> 6. **Ground LLM Extractions in Evidence**: Any extracted peptide entry must include an `evidence_span` summary identifying the section, paragraph, or verbatim text in the paper where the claims were found to ensure full auditability.
+> 1. **Do Not Break Tests**: Run `distrobox enter idp-dev -- uv run pytest` before and after modifying code. All tests must pass (CI runs them on every push).
+> 2. **Production Code in `src/peptide_extractor/`**: Parsers, providers, schemas, and models belong in `src/peptide_extractor/` with dedicated unit tests in `tests/`. Do not add ad-hoc scratch directories to the repository root.
+> 3. **Always Use Alembic for Database Changes**: Any change to tables or fields in `src/peptide_extractor/db/` requires an Alembic revision and `alembic upgrade head`.
+> 4. **Evaluate Extraction Changes with the Experiment Harness**: one spec per change, smoke-check on `smoke2`, compare with `experiment diff`; don't trust differences marked `~noise`.
+> 5. **Respect External API Rate Limits**:
+>    - NCBI Entrez: always supply `api_key`, batch 100–150 IDs per request, sleep `0.1–0.2 s` between calls.
+>    - Europe PMC: cursor pagination with delays.
+>    - LLM APIs: honour `delay_seconds` / `max_parallel_visual_calls`; reuse the LLM cache instead of re-paying calls.
+> 6. **Preserve Biochemical Conventions**:
+>    - Sequences are strictly uppercase single-letter codes (`A-Z`).
+>    - Target oligopeptides are 4–20 residues (benchmark data may include di-/tri-peptides).
+>    - Keep $N$-/$C$-terminal modifications separate from the sequence itself.
+> 7. **Ground LLM Extractions in Evidence**: every extracted `PeptideEntry` must carry an `evidence_span` pointing to node IDs (section / paragraph / sentence / table / figure) in the parsed paper, for full auditability.
+
+---
+
+## 8. Further Documentation (`docs/project_notes/`)
+
+| Doc | Topic |
+| :--- | :--- |
+| [`architecture.md`](docs/project_notes/architecture.md) | Pipeline flow, tables, CLI & YAML config, module map |
+| [`parsing.md`](docs/project_notes/parsing.md) | Node tree, GROBID/JATS parsing, table/figure cropping, LLM serialization |
+| [`llm_methods.md`](docs/project_notes/llm_methods.md) | Providers, relevance screening, extraction modes, prompts |
+| [`agentic_extraction.md`](docs/project_notes/agentic_extraction.md) | Multi-agent orchestrator, chemistry sandbox, protocol modes |
+| [`experiment_harness.md`](docs/project_notes/experiment_harness.md) | Specs, cache, run registry, diffs, experiment log |
+| [`benchmarks.md`](docs/project_notes/benchmarks.md) | Benchmark types, metrics, diagrams |
+| [`golden_auditor.md`](docs/project_notes/golden_auditor.md) | Disagreement auditor |
+| [`providers_and_data.md`](docs/project_notes/providers_and_data.md) | Literature providers, Azure storage, visualization |
+| [`grobid_setup.md`](docs/project_notes/grobid_setup.md), [`alembic_tutorial.md`](docs/project_notes/alembic_tutorial.md) | Setup guides |
