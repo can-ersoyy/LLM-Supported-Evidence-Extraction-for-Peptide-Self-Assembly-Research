@@ -1,5 +1,9 @@
 # LLM-Assisted Evidence Extraction for 4–20mer Peptide Self-Assembly Literature
 
+[![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-009688?logo=materialformkdocs&logoColor=white)](https://can-ersoyy.github.io/LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research/)
+
+**Documentation:** https://can-ersoyy.github.io/LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research/
+
 `peptide_extractor` is an end-to-end scientific literature curation pipeline that discovers publications on short-peptide self-assembly, screens abstracts for experimental relevance, fetches and parses full-text JATS XML and PDFs into a unified citation-grounded node tree, extracts structured `PeptideEntry` records via LLMs, and evaluates both reference-free grounding and golden-dataset accuracy.
 
 ---

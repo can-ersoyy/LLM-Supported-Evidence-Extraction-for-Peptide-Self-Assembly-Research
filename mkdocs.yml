@@ -1,0 +1,121 @@
+site_name: Peptide Extractor
+site_description: LLM-Assisted Evidence Extraction for 4–20mer Peptide Self-Assembly Literature
+site_author: Can Ersoy
+site_url: https://can-ersoyy.github.io/LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research/
+repo_url: https://github.com/can-ersoyy/LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research
+repo_name: can-ersoyy/LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research
+
+docs_dir: docs
+exclude_docs: |
+  audit_report_v3.*
+  diagram_scripts/
+  evaluation-docs/
+  personal_notes/
+  presentations/
+  seminar_notes/
+  system_design/
+  gen_ref_pages.py
+
+theme:
+  name: material
+  font:
+    text: Inter
+    code: JetBrains Mono
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: white
+      accent: teal
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: black
+      accent: teal
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.indexes
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - toc.follow
+
+plugins:
+  - search
+  - gen-files:
+      scripts:
+        - docs/gen_ref_pages.py
+  - literate-nav:
+      nav_file: SUMMARY.md
+  - section-index
+  - mkdocstrings:
+      default_handler: python
+      handlers:
+        python:
+          paths: [src]
+          options:
+            docstring_style: google
+            show_source: true
+            show_root_heading: true
+            show_root_full_path: false
+            show_symbol_type_heading: true
+            show_symbol_type_toc: true
+            members_order: source
+            separate_signature: true
+            show_signature_annotations: true
+            signature_crossrefs: true
+            merge_init_into_class: true
+            heading_level: 2
+
+markdown_extensions:
+  - github-callouts
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+
+extra_javascript:
+  - javascripts/katex.js
+  - https://unpkg.com/katex@0/dist/katex.min.js
+  - https://unpkg.com/katex@0/dist/contrib/auto-render.min.js
+
+extra_css:
+  - https://unpkg.com/katex@0/dist/katex.min.css
+
+nav:
+  - Home: index.md
+  - Guides:
+      - Architecture: project_notes/architecture.md
+      - Document Parsing: project_notes/parsing.md
+      - LLM Methods: project_notes/llm_methods.md
+      - Multi-Agent Extraction: project_notes/agentic_extraction.md
+      - Experiment Harness: project_notes/experiment_harness.md
+      - Benchmarking & Metrics: project_notes/benchmarks.md
+      - Golden Disagreement Auditor: project_notes/golden_auditor.md
+      - Providers, Storage & Visualization: project_notes/providers_and_data.md
+  - Setup:
+      - GROBID PDF Parsing: project_notes/grobid_setup.md
+      - Alembic Database Migrations: project_notes/alembic_tutorial.md
+  - API Reference: reference/
