@@ -2,7 +2,7 @@
 
 One command runs an experiment and adds it to a leaderboard; another compares two experiments down to individual golden rows. Diagrams are drawn only on request, using the existing `visualization.py`.
 
-Code: `src/peptide_extractor/experiments/` · Specs: `experiments/` (ready-to-run presets: [`experiments/README.md`](../../experiments/README.md)) · Outputs: `data/experiments/` · Tests: `tests/test_experiments.py`
+Code: `src/peptide_extractor/experiments/` · Specs: `experiments/` (ready-to-run presets: [`experiments/README.md`](https://github.com/can-ersoyy/LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research/blob/master/experiments/README.md)) · Outputs: `data/experiments/` · Tests: `tests/test_experiments.py`
 
 ---
 

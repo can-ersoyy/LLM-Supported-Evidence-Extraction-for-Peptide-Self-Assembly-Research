@@ -173,15 +173,6 @@ def evaluate_extraction(
     """Score one entry. Pass ``paper_tree`` (parsed ``fulltext`` with sentences) to avoid
     re-parsing the paper for every entry."""
     fulltext = prepare_fulltext_for_evaluation(fulltext)
-    if model is None:
-        from peptide_extractor.llm import LLMController
-
-        model = LLMController(
-            provider="google_genai",
-            model_name="gemini-3.5-flash-lite",
-            system_prompt=GROUNDNESS_CHECK_SYSTEM_PROMPT,
-            structured_output=GroundnessVerdict,
-        )
 
     active_evidence_fields = list(EVIDENCE_SPAN_FIELDS)
 
@@ -245,6 +236,16 @@ def evaluate_extraction(
         field_value_quote_list.append((field, getattr(extraction, field), quote_text))
 
     if field_value_quote_list:
+        if model is None:
+            # Built only when there is something to check (needs GOOGLE_API_KEY).
+            from peptide_extractor.llm import LLMController
+
+            model = LLMController(
+                provider="google_genai",
+                model_name="gemini-3.5-flash-lite",
+                system_prompt=GROUNDNESS_CHECK_SYSTEM_PROMPT,
+                structured_output=GroundnessVerdict,
+            )
         grounded_dict = groundness_check_llm(field_value_quote_list, model)
         logger.info(f"Grounded: {grounded_dict}")
 
