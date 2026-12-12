@@ -6,7 +6,7 @@ This document covers the dedicated multi-agent extraction architecture implement
 
 ## 0. Feature Guide & Current Best Setup (06.12.2026)
 
-A plain-language map of every feature, in the order a paper flows through the pipeline. "Default" means the current best setup, `experiments/table_split.yaml` (≈ $0.066/paper on dev10 with `gemini-3.5-flash-lite`). Evidence comes from the experiment log in [experiment_harness.md](experiment_harness.md#10-experiment-log).
+A plain-language map of every feature, in the order a paper flows through the pipeline. "Default" means the current best setup, `experiments/presets/gemini.yaml` (= `table_split`) (≈ $0.066/paper on dev10 with `gemini-3.5-flash-lite`). Evidence comes from the experiment log in [experiment_harness.md](experiment_harness.md#10-experiment-log).
 
 > **Best setup in one line:** agentic + hybrid protocol on `flash-lite`, tables and figures sent as images, figures read in two steps (`figure_derender`), large tables re-read in halves (`table_split_parts: 2`), no reviewer, deterministic sandbox cleanup.
 

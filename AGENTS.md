@@ -131,7 +131,7 @@ project/
 │   ├── old_prompts.py             # Archived prompts (not used by the live pipeline)
 │   └── db/                        # SQLModel tables (see §4.2) + database.py (engine/sessions)
 ├── tests/                         # pytest suite (one test_*.py per module)
-├── experiments/                   # Experiment YAML specs, prices.yaml, local overnight run scripts
+├── experiments/                   # Experiment specs: presets/ (ready to run), history/, scripts/, prices.yaml (see its README)
 ├── data/                          # Git submodule (idp-data)
 │   ├── peptide-extractor.db       # Primary SQLite DB (Alembic-managed)
 │   ├── sync_db.py                 # Pull/push the DB to Azure Blob Storage
@@ -195,15 +195,17 @@ The golden dataset (`data/golden_dataset_final.csv`) has 19 columns: `sequence, 
 
 ### 5.1 Environment
 
-Development and execution MUST be performed inside the `idp-dev` Distrobox container, from the project root.
+Setup (uv, `.env` keys, GROBID, database, optional Ollama) is in the [README](README.md#setup). Run everything from the project root with `uv run`:
 
 ```bash
-distrobox enter idp-dev                                   # interactive
-distrobox enter idp-dev -- uv run pytest                  # run tests
-distrobox enter idp-dev -- uv run pytest --cov=peptide_extractor
+uv run pytest
+uv run pytest --cov=peptide_extractor
 ```
 
-Copy `.env.example` to `.env` and fill in `NCBI_API_KEY`, `SCOPUS_API_KEY`, `OPEN_ALEX_API_KEY`, `GOOGLE_API_KEY`, `OPENROUTER_API_KEY`, and the Azure settings. PDF parsing needs GROBID: `docker compose up -d grobid` (`localhost:8070`, see [`grobid_setup.md`](docs/project_notes/grobid_setup.md)).
+> [!NOTE]
+> **Maintainer's machine**: the environment lives in a Distrobox container named `idp-dev`. If `uv` or the `.venv` is
+> missing in your shell, check whether you are already inside it (`cat /run/.containerenv` shows `name="idp-dev"`);
+> if not, prefix commands with `distrobox enter idp-dev --`. Other machines don't need Distrobox.
 
 ### 5.2 Running the pipeline
 
@@ -216,7 +218,7 @@ Steps: `search`, `deduplicate`, `find_abstracts`, `clean_empty`, `relevance`, `f
 
 ### 5.3 Extraction Experiments
 
-Evaluate extraction changes with the experiment harness, not ad-hoc scripts: write a YAML spec in `experiments/` (usually `base:` the current reference experiment and change one thing), then:
+Evaluate extraction changes with the experiment harness, not ad-hoc scripts: start from a preset in `experiments/presets/` (see `experiments/README.md`), or copy `experiments/_template.yaml` (`base: gemini`, the current reference) and change one thing, then:
 
 ```bash
 uv run python -m peptide_extractor.cli experiment run experiments/<spec>.yaml [--corpus smoke2|dev10|pm_test23] [--repeats N]
@@ -250,8 +252,8 @@ Implemented: NCBI/Scopus/Europe PMC/OpenAlex providers, abstract screening, full
 
 Active work (see `docs/project_notes/experiment_harness.md` §10–11, `docs/personal_notes/plan.md`, and the latest `docs/seminar_notes/`):
 
-- Improving agentic extraction quality on `dev10` / `pm_test23` (current Gemini reference experiment: `table_split`).
-- Running the agentic pipeline on **local models** via Ollama (e.g. `gemma4:26b`; `experiments/ollama_*.yaml`, `run_dev10_local.sh`, `run_pm23_local.sh`): sampling settings, loop guard, mixed local/Gemini role assignments.
+- Improving agentic extraction quality on `dev10` / `pm_test23` (current Gemini reference: preset `gemini` = `table_split`).
+- Running the agentic pipeline on **local models** via Ollama (e.g. `gemma4:26b`; presets `hybrid_ollama` / `local_ollama`, history in `experiments/history/ollama/`, `experiments/scripts/`): sampling settings, loop guard, mixed local/Gemini role assignments.
 - Recovering missed `none` (non-assembling) rows, especially from figures and large screening tables.
 
 ---
@@ -259,7 +261,7 @@ Active work (see `docs/project_notes/experiment_harness.md` §10–11, `docs/per
 ## 7. Mandatory Rules for AI Agents
 
 > [!IMPORTANT]
-> 1. **Do Not Break Tests**: Run `distrobox enter idp-dev -- uv run pytest` before and after modifying code. All tests must pass (CI runs them on every push).
+> 1. **Do Not Break Tests**: Run `uv run pytest` before and after modifying code. All tests must pass (CI runs them on every push).
 > 2. **Production Code in `src/peptide_extractor/`**: Parsers, providers, schemas, and models belong in `src/peptide_extractor/` with dedicated unit tests in `tests/`. Do not add ad-hoc scratch directories to the repository root.
 > 3. **Always Use Alembic for Database Changes**: Any change to tables or fields in `src/peptide_extractor/db/` requires an Alembic revision and `alembic upgrade head`.
 > 4. **Evaluate Extraction Changes with the Experiment Harness**: one spec per change, smoke-check on `smoke2`, compare with `experiment diff`; don't trust differences marked `~noise`.

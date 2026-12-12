@@ -1,0 +1,17 @@
+# =====================================================================================
+# PRESET: quickstart  --  "does my setup work?" (2 papers, 1 repeat, a few cents)
+# =====================================================================================
+# The gemini preset on the 2-paper smoke2 corpus. Run it once after installing: it touches
+# every stage (GROBID parsing, all agents, scoring, run registry) in a couple of minutes.
+#
+#   Needs:   GOOGLE_API_KEY in .env, GROBID running (docker compose up -d grobid)
+#   Run:     uv run python -m peptide_extractor.cli experiment run experiments/presets/quickstart.yaml
+#   Then:    uv run python -m peptide_extractor.cli experiment list --corpus smoke2
+#
+# Results land in data/experiments/quickstart@smoke2/ and never mix with real dev10 results.
+# -------------------------------------------------------------------------------------
+name: quickstart
+base: gemini          # inherit every setting from presets/gemini.yaml ...
+hypothesis: Installation check.
+corpus: smoke2        # ... and only change the papers and the repeat count
+repeats: 1

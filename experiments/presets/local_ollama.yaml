@@ -1,0 +1,82 @@
+# =====================================================================================
+# PRESET: local_ollama  --  every agent on a local Ollama model (Gemini only as loop fallback)
+# =====================================================================================
+# All roles (scout, prose, tables, figures) run on gemma4:26b. Small local models loop on long
+# outputs, so the prose stage is cut into one short call per peptide with a compact output format.
+# Lowest cost, but noticeably lower quality than the Gemini/hybrid presets (gemma misreads some
+# sequences). Use it to study local models, not as the default.
+#
+#   Needs:   GROBID, an Ollama server with gemma4:26b (see hybrid_ollama.yaml), and
+#            GOOGLE_API_KEY for the fallback (or set ollama_fallback: false for zero cloud calls)
+#   Run:     uv run python -m peptide_extractor.cli experiment run experiments/presets/local_ollama.yaml
+#   Result:  dev10 condition F1 ~0.48-0.51 (vs 0.58 all-Gemini), $0.03-0.08 per dev10 repeat (fallbacks only)
+#
+# Same settings as history/ollama/ollama_prose_series.yaml; history/ollama/ shows why each prose_* option exists.
+# -------------------------------------------------------------------------------------
+name: local_ollama
+hypothesis: Fully local setup (gemma4 for every role).
+
+corpus: dev10
+repeats: 1
+
+extraction:
+  # Top-level values are only defaults; every role is overridden in agentic_config below.
+  provider: google
+  model_name: gemini-3.5-flash-lite
+  table_provider: google
+  table_model_name: gemini-3.5-flash-lite
+
+  agentic: true
+  hybrid_protocol: true
+  tables_as_images: true
+  images_as_images: true
+  delay_seconds: 4
+  max_retries: 2
+  retry_delay: 5.0
+  max_refinement_rounds: 2           # unused while enable_reviewer is false
+
+  agentic_config:
+    # Same pipeline choices as presets/gemini.yaml
+    enable_reviewer: false
+    figure_derender: true
+    table_split_parts: 2
+    table_split_min_cells: 60
+
+    # --- Every role on Ollama ------------------------------------------------------------
+    provider: ollama                   # default role model (prose)
+    model_name: gemma4:26b
+    base_url: http://localhost:11435   # plain local Ollama: http://localhost:11434
+    scout_provider: ollama
+    scout_model_name: gemma4:26b
+    scout_base_url: http://localhost:11435
+    table_provider: ollama             # figures follow tables
+    table_model_name: gemma4:26b
+    table_base_url: http://localhost:11435
+
+    # --- Loop safety net: a call that loops twice is redone on Gemini (and counted) ----------
+    fallback_provider: google
+    fallback_model_name: gemini-3.5-flash-lite
+
+    # --- Ollama sampling (never temperature 0 for small models: they loop) ----------------
+    ollama_think: false
+    ollama_temperature: 1.0
+    ollama_top_k: 64
+    ollama_top_p: 0.95
+    ollama_num_ctx: 32768
+    ollama_num_predict: 16000
+    max_parallel_visual_calls: 2
+    # Another model per role, e.g. Qwen for text and gemma for images:
+    # ollama_role_options: {table: {temperature: 1.0, top_k: 64, top_p: 0.95}}
+    # (see history/ollama/ollama_qwen_text_gemma_visual.yaml)
+
+    # --- Prose stage tuned for small models -----------------------------------------------
+    prose_peptides_per_call: 1   # one call per scouted peptide (a whole-paper list makes gemma loop)
+    prose_compact_output: true   # each peptide once, its conditions listed under it
+    prose_series: true           # "pH 3/5/7 -> fiber/fiber/none" written as one series item
+    prose_merge_fragments: true  # merge conditions that split one experiment into pieces
+    prose_drop_vague: true       # drop conditions with no outcome or no tested value
+
+benchmark:
+  apply_assumptions: true
+  synthetic_sampling: false
+  audit: false

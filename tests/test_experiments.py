@@ -196,6 +196,37 @@ def test_spec_inheritance_and_hash(tmp_path):
     assert load_spec(tmp_path / "base.yaml", {"corpus": "smoke2"}).spec_hash != base.spec_hash
 
 
+def test_spec_base_found_in_other_subfolder(tmp_path):
+    root = tmp_path / "experiments"
+    (root / "presets").mkdir(parents=True)
+    (root / "history" / "a").mkdir(parents=True)
+    (root / "presets" / "ref.yaml").write_text("name: ref\nextraction:\n  model_name: m\n")
+    (root / "history" / "a" / "child.yaml").write_text(
+        "name: child\nbase: ref\nextraction:\n  agentic: true\n"
+    )
+    (root / "history" / "a" / "rel.yaml").write_text("name: rel\nbase: ../../presets/ref\n")
+    child = load_spec(root / "history" / "a" / "child.yaml")
+    assert child.extraction == {"model_name": "m", "agentic": True}
+    assert load_spec(root / "history" / "a" / "rel.yaml").extraction == {"model_name": "m"}
+
+    (root / "history" / "ref.yaml").write_text("name: ref2\n")  # same file name twice
+    with pytest.raises(ValueError, match="ambiguous"):
+        load_spec(root / "history" / "a" / "child.yaml")
+    with pytest.raises(FileNotFoundError):
+        (root / "history" / "a" / "missing.yaml").write_text("name: x\nbase: nope\n")
+        load_spec(root / "history" / "a" / "missing.yaml")
+
+
+def test_repo_specs_all_load():
+    """Every spec under experiments/ resolves its base chain (catches moved/renamed bases)."""
+    from peptide_extractor.experiments.runner import EXPERIMENTS_DIR
+
+    specs = [p for p in EXPERIMENTS_DIR.rglob("*.yaml") if p.name not in {"prices.yaml", "legacy_runs.yaml"}]
+    assert specs
+    for p in specs:
+        load_spec(p)
+
+
 def test_spec_rejects_unknown_fields(tmp_path):
     (tmp_path / "bad.yaml").write_text("name: x\nbenchmark:\n  typo_field: 1\n")
     with pytest.raises(Exception):

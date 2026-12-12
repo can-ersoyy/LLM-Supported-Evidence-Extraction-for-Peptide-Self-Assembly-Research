@@ -46,9 +46,67 @@
   - [Azure Blob Storage & Caching](docs/project_notes/providers_and_data.md#2-azure-blob-storage--local-caching-azure_storagepy)
   - [Visualization Framework](docs/project_notes/providers_and_data.md#3-visualization-framework-visualizationpy)
 
-### Setup Guides (`docs/project_notes/`)
+### Further Setup Details (`docs/project_notes/`)
 - **[GROBID Setup & PDF Preprocessing Guide](docs/project_notes/grobid_setup.md)**: Docker/standalone setup for converting scholarly PDFs into TEI XML.
 - **[Alembic Database Migration Guide](docs/project_notes/alembic_tutorial.md)**: Creating and applying SQLModel schema migrations.
+
+## Setup
+
+### Requirements
+
+| Tool | Why | Notes |
+| :--- | :--- | :--- |
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python environment + dependencies | installs Python 3.10 (pinned in `.python-version`) by itself |
+| [Docker](https://docs.docker.com/get-docker/) (or Podman) | GROBID, the PDF → TEI XML parser | ~4 GB RAM for the container |
+| git with access to the `idp-data` repository | `data/` submodule: SQLite database, golden dataset, caches | needed for benchmarks / experiments |
+| [Ollama](https://ollama.com) *(optional)* | local models for the `hybrid_ollama` / `local_ollama` presets | `gemma4:26b` needs ~18 GB VRAM |
+
+All Python dependencies (LangChain, Google GenAI / Ollama / OpenRouter clients, SQLModel, Alembic, PyMuPDF, spaCy +
+`en_core_sci_sm`, …) are declared in `pyproject.toml` and locked in `uv.lock`; `uv sync` installs them, together with the
+dev tools (pytest, ruff, matplotlib).
+
+### Steps
+
+```bash
+# 1. Code + data submodule
+git clone --recurse-submodules git@github.com:can-ersoyy/LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research.git
+cd LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research   # already cloned? git submodule update --init
+
+# 2. Python environment (creates .venv/)
+uv sync
+
+# 3. API keys
+cp .env.example .env            # then fill in the keys you need (table below)
+
+# 4. GROBID on localhost:8070 (used whenever a paper has no PMC XML)
+docker compose up -d grobid
+curl -s localhost:8070/api/isalive   # -> true
+
+# 5. Database: the shared one (needs the Azure settings) ...
+uv run python data/sync_db.py pull
+#    ... or a new empty one: create the tables, then mark them as up to date for Alembic
+uv run python -c "from peptide_extractor.db.database import init_db; init_db()"
+uv run alembic stamp head
+# Later schema changes (git pull): uv run alembic upgrade head
+
+# 6. Check the install
+uv run pytest
+uv run python -m peptide_extractor.cli experiment run experiments/presets/quickstart.yaml   # 2 papers, a few cents
+```
+
+| `.env` key | Needed for |
+| :--- | :--- |
+| `GOOGLE_API_KEY` | Gemini models: relevance screening, extraction, auditing (all presets) |
+| `NCBI_API_KEY`, `SCOPUS_API_KEY`, `OPEN_ALEX_API_KEY` | `search`, `find_abstracts`, `fetch_fulltext` pipeline steps |
+| `OPENROUTER_API_KEY` | only when a config uses `provider: openrouter` |
+| `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_*` | full-text blob storage and `data/sync_db.py` (shared database) |
+| `DATABASE_URL` *(optional)* | another database than `data/peptide-extractor.db` |
+
+**Local models (optional):** install Ollama, run `ollama pull gemma4:26b`, and point the `*_base_url` fields of
+`experiments/presets/hybrid_ollama.yaml` / `local_ollama.yaml` at your server (a default install listens on
+`http://localhost:11434`). Check it with `curl -s localhost:11434/api/tags`.
+
+All commands below run from the project root.
 
 ---
 
@@ -96,7 +154,17 @@ Execute the pipeline:
 uv run src/peptide_extractor/cli.py run_pipeline --config config.yaml
 ```
 
-### 2. Generate Visualizations
+### 2. Run a Ready-Made Extraction Experiment
+
+Commented presets in [`experiments/presets/`](experiments/presets/) run extraction on benchmark papers and score it against the golden dataset (Gemini only, Gemini + local Ollama, or fully local). See [`experiments/README.md`](experiments/README.md).
+
+```bash
+uv run python -m peptide_extractor.cli experiment run experiments/presets/quickstart.yaml   # 2 papers, install check
+uv run python -m peptide_extractor.cli experiment run experiments/presets/gemini.yaml       # reference setup, 10 papers
+uv run python -m peptide_extractor.cli experiment list
+```
+
+### 3. Generate Visualizations
 
 ```bash
 uv run src/peptide_extractor/cli.py visualize \
@@ -105,10 +173,9 @@ uv run src/peptide_extractor/cli.py visualize \
   --format png
 ```
 
-### 3. Run Tests
-
-Development commands run inside the `idp-dev` Distrobox container:
+### 4. Run Tests
 
 ```bash
-distrobox enter idp-dev -- uv run pytest
+uv run pytest                                # whole suite (CI runs this on every push)
+uv run pytest --cov=peptide_extractor        # with coverage
 ```

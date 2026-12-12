@@ -1,0 +1,24 @@
+# =====================================================================================
+# TEMPLATE for a new experiment: copy, rename, change ONE thing
+# =====================================================================================
+#   cp experiments/_template.yaml experiments/my_change.yaml     # file name = experiment name
+#   uv run python -m peptide_extractor.cli experiment run experiments/my_change.yaml --corpus smoke2
+#   uv run python -m peptide_extractor.cli experiment run experiments/my_change.yaml --repeats 3
+#   uv run python -m peptide_extractor.cli experiment diff gemini my_change
+#
+# Only calls whose input changed are paid for; everything else comes from the LLM cache.
+# When the result is logged (docs/project_notes/experiment_harness.md §10), move the spec to
+# experiments/history/<topic>/. Running this template itself is harmless (it equals `gemini`).
+# -------------------------------------------------------------------------------------
+name: my_change                 # shown in `experiment list` / `diff`; keep it unique
+base: gemini                    # inherit a preset (or any spec, by file name, from any subfolder)
+hypothesis: >
+  What should move, on which papers, and why.
+# corpus: dev10                 # override only what you need
+# repeats: 3
+
+# extraction:
+#   agentic_config:
+#     table_gleaning_rounds: 1  # any AgenticExtractionConfig field (agentic/schemas.py)
+#
+# For a pure code/prompt change leave `extraction:` out: a new name is enough.

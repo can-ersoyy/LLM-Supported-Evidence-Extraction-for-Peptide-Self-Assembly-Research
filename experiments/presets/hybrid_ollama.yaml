@@ -1,0 +1,67 @@
+# =====================================================================================
+# PRESET: hybrid_ollama  --  Gemini for text, a local Ollama vision model for tables/figures
+# =====================================================================================
+# Table and figure calls are most of the cost, so they run on a self-hosted model (gemma4:26b);
+# the scout (finds the peptides) and prose stages stay on Gemini, which avoids the sequence
+# misreads of the fully local setup. Recommended way to run cheaply.
+#
+#   Needs:   GOOGLE_API_KEY, GROBID, and an Ollama server with `ollama pull gemma4:26b`
+#            (~18 GB VRAM). Check it: curl -s localhost:11435/api/tags | grep gemma4
+#   Run:     uv run python -m peptide_extractor.cli experiment run experiments/presets/hybrid_ollama.yaml
+#   Result:  dev10 condition F1 ~57 (vs 58 all-Gemini), ~$0.02 per paper (vs $0.066), ~12 min per repeat
+#
+# Same settings as history/ollama/ollama_visual.yaml (which ran on visual2/dev10).
+# -------------------------------------------------------------------------------------
+name: hybrid_ollama
+hypothesis: Cheap setup with tables and figures on local gemma4, scout and prose on Gemini.
+
+corpus: dev10
+repeats: 1
+
+extraction:
+  # --- Scout + prose: Gemini ------------------------------------------------------------
+  provider: google
+  model_name: gemini-3.5-flash-lite
+  table_provider: google                 # overridden below by agentic_config.table_*
+  table_model_name: gemini-3.5-flash-lite
+
+  agentic: true
+  hybrid_protocol: true
+  tables_as_images: true
+  images_as_images: true
+  delay_seconds: 4
+  max_retries: 2
+  retry_delay: 5.0
+  max_refinement_rounds: 2               # unused while enable_reviewer is false
+
+  agentic_config:
+    # Same pipeline choices as presets/gemini.yaml
+    enable_reviewer: false
+    figure_derender: true
+    table_split_parts: 2
+    table_split_min_cells: 60
+
+    # --- Tables + figures: local Ollama (figure_* falls back to table_*) ---------------
+    table_provider: ollama
+    table_model_name: gemma4:26b
+    table_base_url: http://localhost:11435   # our tunnel to the shared GPU server;
+                                             # a plain local Ollama listens on http://localhost:11434
+
+    # --- Ollama sampling: don't set temperature 0, small models loop with greedy decoding
+    ollama_think: false                # hidden reasoning off: much faster, same quality here
+    ollama_temperature: 1.0            # gemma's recommended sampling (1.0 / 64 / 0.95)
+    ollama_top_k: 64
+    ollama_top_p: 0.95
+    ollama_num_ctx: 32768              # context window
+    ollama_num_predict: 16000          # max output tokens; big tables need more than the 5000 default
+    max_parallel_visual_calls: 2       # one GPU: avoid queueing timeouts
+
+    # Loop guard (default on): repetition loops are aborted and retried with a new seed; if the
+    # retry loops too, that one call is redone on Gemini (counted in the run's cost).
+    # ollama_loop_guard: true
+    # ollama_fallback: true
+
+benchmark:
+  apply_assumptions: true
+  synthetic_sampling: false
+  audit: false

@@ -1,0 +1,51 @@
+# =====================================================================================
+# PRESET: gemini  --  best extraction quality, everything on Gemini (cloud API)
+# =====================================================================================
+# The current reference setup. Every new experiment should start from it (`base: gemini`).
+#
+#   Needs:   GOOGLE_API_KEY in .env, GROBID running (docker compose up -d grobid)
+#   Run:     uv run python -m peptide_extractor.cli experiment run experiments/presets/gemini.yaml
+#   Result:  dev10 condition F1 ~57.7 (57.1-58.3), ~$0.066 per paper, ~5 min per dev10 repeat
+#            (fresh; a fully cached re-run takes under a minute and costs $0)
+#
+# Same settings as history/gemini/table_split.yaml (identical spec hash, so it reuses that
+# run's LLM cache). The history/ chain documents how each setting below was chosen.
+# All agentic_config fields: AgenticExtractionConfig in src/peptide_extractor/agentic/schemas.py
+# -------------------------------------------------------------------------------------
+name: gemini
+hypothesis: Reference setup (all Gemini), see experiments/README.md.
+
+corpus: dev10        # benchmark papers: dev10 | pm_test23 | smoke2 | visual2 | prose2 | "pmid1,pmid2"
+repeats: 1           # use 3 before trusting a comparison (identical runs differ by a few F1 points)
+
+extraction:
+  # --- Default model for every agent role --------------------------------------------
+  provider: google
+  model_name: gemini-3.5-flash-lite
+  table_provider: google                      # model for table images (figures follow tables)
+  table_model_name: gemini-3.5-flash-lite
+
+  # --- Pipeline mode ------------------------------------------------------------------
+  agentic: true            # multi-agent pipeline: scout -> prose / table / figure agents -> sandbox
+  hybrid_protocol: true    # grounded extraction + deterministic defaults (25 °C RT, 'Free' termini, pH from solvent)
+  tables_as_images: true   # send cropped table images, not only the parsed text
+  images_as_images: true   # send figure images to the figure agent
+
+  # --- Rate limits / robustness -------------------------------------------------------
+  delay_seconds: 4         # pause between papers (skipped for papers fully served from the cache)
+  max_retries: 2           # retries on API errors (429, 5xx)
+  retry_delay: 5.0
+  max_refinement_rounds: 2 # only used when enable_reviewer is true
+
+  agentic_config:
+    enable_reviewer: false     # reviewer/refiner loop: no measurable gain, +23% cost (no_reviewer)
+    figure_derender: true      # transcribe every plotted point / grid cell first, then extract;
+                               # recovers non-assembling ('none') rows from phase diagrams (+32% cost)
+    table_split_parts: 2       # re-read big tables in 2 row blocks, so long screening tables
+    table_split_min_cells: 60  #   don't silently drop rows (only tables with >= 60 cells)
+    # max_parallel_visual_calls: 4   # table/figure calls run in parallel; set 1 on rate-limit errors
+
+benchmark:
+  apply_assumptions: true      # score with the golden dataset's curation assumptions
+  synthetic_sampling: false    # true = PeptideMiner range sampling (see history/gemini/table_split_sampled)
+  audit: false                 # true = LLM audit of every disagreement with the golden rows (costs calls)

@@ -6,9 +6,9 @@
 # Step 2 reuses step 1's scout/table/figure calls from the LLM cache, so it is fast.
 # Needs the Ollama tunnel on localhost:11435 and a laptop that does not sleep.
 #
-#   bash experiments/run_dev10_local.sh            # logs to data/logs/dev10_local_<date>.out
+#   bash experiments/scripts/run_dev10_local.sh            # logs to data/logs/dev10_local_<date>.out
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 out="data/logs/dev10_local_$(date +%Y%m%d_%H%M).out"
 mkdir -p data/logs
 
@@ -19,7 +19,7 @@ fi
 
 for spec in ollama_prose_series ollama_scout; do
   echo "=== $(date +%T) START $spec @dev10" | tee -a "$out"
-  uv run python -m peptide_extractor.cli experiment run "experiments/$spec.yaml" --corpus dev10 --repeats 2 2>&1 \
+  uv run python -m peptide_extractor.cli experiment run "experiments/history/ollama/$spec.yaml" --corpus dev10 --repeats 2 2>&1 \
     | grep -E "done:|ERROR|Traceback|Error" | tee -a "$out"
 done
 echo "=== $(date +%T) SERIES DONE" | tee -a "$out"

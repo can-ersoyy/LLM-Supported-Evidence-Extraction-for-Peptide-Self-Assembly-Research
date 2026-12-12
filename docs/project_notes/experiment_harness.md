@@ -2,7 +2,7 @@
 
 One command runs an experiment and adds it to a leaderboard; another compares two experiments down to individual golden rows. Diagrams are drawn only on request, using the existing `visualization.py`.
 
-Code: `src/peptide_extractor/experiments/` · Specs: `experiments/` · Outputs: `data/experiments/` · Tests: `tests/test_experiments.py`
+Code: `src/peptide_extractor/experiments/` · Specs: `experiments/` (ready-to-run presets: [`experiments/README.md`](../../experiments/README.md)) · Outputs: `data/experiments/` · Tests: `tests/test_experiments.py`
 
 ---
 
@@ -11,8 +11,9 @@ Code: `src/peptide_extractor/experiments/` · Specs: `experiments/` · Outputs: 
 ```bash
 alias pe="uv run python -m peptide_extractor.cli"
 
-pe experiment run experiments/agentic_baseline.yaml          # extract + score (3 repeats per spec)
-pe experiment run experiments/agentic_baseline.yaml --corpus smoke2 --repeats 1   # 2-paper smoke check
+pe experiment run experiments/presets/quickstart.yaml       # 2-paper install check
+pe experiment run experiments/presets/gemini.yaml           # reference setup on dev10
+pe experiment run experiments/presets/gemini.yaml --corpus smoke2 --repeats 1   # any spec, other papers
 pe experiment list                                          # leaderboard
 pe experiment diff agentic_baseline no_reviewer             # metrics, per-paper, golden rows gained/lost
 pe experiment diff agentic_baseline no_reviewer --rows      # ... plus the individual rows
@@ -27,13 +28,13 @@ A selector is an experiment name (all finished repeats), `name#1` (one repeat) o
 
 ## 1b. Running it yourself (typical loop)
 
-Everything runs inside the `idp-dev` container from the project root; GROBID must be up (`localhost:8070`).
+Everything runs from the project root; GROBID must be up (`localhost:8070`).
 
 1. **Write a spec** that inherits the current reference and changes one thing:
    ```yaml
-   # experiments/my_change.yaml
+   # experiments/my_change.yaml   (cp experiments/_template.yaml)
    name: my_change
-   base: table_split            # current reference (derender + table split, no reviewer)
+   base: gemini                 # current reference preset (= table_split: derender + table split, no reviewer)
    hypothesis: what you expect to move, and where
    extraction:
      agentic_config:
@@ -59,11 +60,14 @@ Cost and time per dev10 repeat at `gemini-3.5-flash-lite`: ≈ $0.45 and ≈ 4�
 (table/figure calls run 4 at a time: `max_parallel_visual_calls`, set it to 1 in a spec if Gemini returns rate-limit errors);
 cached calls, cached GROBID parses and the skipped `delay_seconds` make a run where nothing changed take under a minute.
 
-Ready-made specs (each inherits the previous via `base:`):
+Presets (`experiments/presets/`, self-contained and commented): `quickstart`, `gemini` (= `table_split`),
+`hybrid_ollama` (= `ollama_visual`), `local_ollama` (= `ollama_prose_series`); same spec hashes, so they share the cache.
+
+History (`experiments/history/gemini/`, each inherits the previous via `base:`):
 `agentic_baseline` → `no_reviewer` → `baseline_v2` (+ crop fix) → `figure_derender` → `solvent_norm` →
 **`table_split` (current best setup, ≈ $0.066/paper)**. Side branches: `table_glean` (no effect),
 `figure_flash` (worse). What each feature does: [agentic_extraction.md §0](agentic_extraction.md#0-feature-guide--current-best-setup-06122026).
-For a new experiment, use `base: table_split`.
+For a new experiment, use `base: gemini`. Local-model history: `experiments/history/ollama/`.
 
 ---
 
@@ -79,11 +83,12 @@ For a new experiment, use `base: table_split`.
 
 ---
 
-## 3. Experiment specs (`experiments/*.yaml`)
+## 3. Experiment specs (`experiments/**/*.yaml`)
 
 ```yaml
 name: figure_derender_v1
-base: agentic_baseline       # inherit everything from experiments/agentic_baseline.yaml
+base: agentic_baseline       # inherit by file name, searched next to the spec, then anywhere below experiments/
+                             # (or a relative path: base: ../presets/gemini)
 hypothesis: Reading the plot first raises none-recall on phase-diagram papers.
 corpus: dev10                # dev10 | pm_test23 | smoke2 | "pmid1,pmid2"
 repeats: 3

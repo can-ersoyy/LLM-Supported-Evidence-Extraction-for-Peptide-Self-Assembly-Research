@@ -69,6 +69,39 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
     return out
 
 
+def _specs_root(path: Path) -> Path:
+    """The nearest ancestor directory named ``experiments`` (else the spec's own directory)."""
+    for parent in path.parents:
+        if parent.name == "experiments":
+            return parent
+    return path.parent
+
+
+def _resolve_base(path: Path, base_name: str) -> Path:
+    """Find the spec a ``base:`` refers to.
+
+    ``base: name`` looks for ``name.yaml`` next to the spec first, then anywhere below the
+    ``experiments/`` folder (presets/, history/..., so specs can be moved between subfolders).
+    ``base: ../presets/name`` (anything with a slash) is a path relative to the spec.
+    """
+    if "/" in base_name:
+        p = (path.parent / base_name).with_suffix(".yaml")
+        if not p.exists():
+            raise FileNotFoundError(f"Base spec '{base_name}' not found at {p}")
+        return p
+    sibling = path.parent / f"{base_name}.yaml"
+    if sibling.exists():
+        return sibling
+    root = _specs_root(path)
+    matches = sorted(root.rglob(f"{base_name}.yaml"))
+    if not matches:
+        raise FileNotFoundError(f"Base spec '{base_name}' not found next to {path} or below {root}")
+    if len(matches) > 1:
+        listed = ", ".join(str(m.relative_to(root)) for m in matches)
+        raise ValueError(f"Base spec '{base_name}' is ambiguous below {root}: {listed}")
+    return matches[0]
+
+
 def _load_raw(path: Path, _seen: Optional[set[Path]] = None) -> dict[str, Any]:
     seen = set(_seen or ())
     path = path.resolve()
@@ -79,9 +112,7 @@ def _load_raw(path: Path, _seen: Optional[set[Path]] = None) -> dict[str, Any]:
     base_name = raw.get("base")
     if not base_name:
         return raw
-    base_path = path.parent / f"{base_name}.yaml"
-    if not base_path.exists():
-        raise FileNotFoundError(f"Base spec '{base_name}' not found at {base_path}")
+    base_path = _resolve_base(path, base_name)
     base_raw = _load_raw(base_path, seen)
     # Descriptive fields are never inherited.
     for k in ("name", "hypothesis", "notes"):
@@ -90,7 +121,7 @@ def _load_raw(path: Path, _seen: Optional[set[Path]] = None) -> dict[str, Any]:
 
 
 def load_spec(path: str | Path, overrides: Optional[dict[str, Any]] = None) -> ExperimentSpec:
-    """Load a spec YAML, resolving ``base:`` inheritance (same directory) and applying overrides."""
+    """Load a spec YAML, resolving ``base:`` inheritance (see ``_resolve_base``) and applying overrides."""
     p = Path(path)
     raw = _load_raw(p)
     if overrides:

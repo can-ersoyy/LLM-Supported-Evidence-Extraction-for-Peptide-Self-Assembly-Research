@@ -2,7 +2,7 @@
 
 This document is a quick, practical cheat sheet for database migrations using **Alembic** and **SQLModel** in this project.
 
-All commands run inside the `idp-dev` Distrobox container from the project root, prefixed with `uv run` (e.g. `distrobox enter idp-dev -- uv run alembic current`).
+All commands run from the project root, prefixed with `uv run` (e.g. `uv run alembic current`).
 
 ---
 
