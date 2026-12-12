@@ -110,6 +110,18 @@ def get_chat_model(
     raise ValueError(f"Unsupported LLM provider '{provider}'.")
 
 
+def _is_connection_failure(exc: BaseException) -> bool:
+    """True if the model server could not be reached at all (not a slow or bad answer)."""
+    try:
+        import httpx
+
+        if isinstance(exc, (httpx.ConnectError, httpx.RemoteProtocolError)):
+            return True
+    except ImportError:
+        pass
+    return isinstance(exc, ConnectionError)
+
+
 class LLMController:
     """Simple controller managing LangChain models and task methods."""
 
@@ -240,10 +252,17 @@ class LLMController:
                 return self._invoke_once(
                     messages, callbacks, lambda config: self._guarded_ollama_call(messages, config)
                 )
-            except LLMLoopError as exc:
-                if self.fallback is None:
+            except Exception as exc:
+                if self.fallback is None or not (
+                    isinstance(exc, LLMLoopError) or _is_connection_failure(exc)
+                ):
                     raise
-                logger.warning(f"[loop guard] {exc} -> falling back to {self.fallback.model_name}")
+                # Loops, and an unreachable Ollama server (dropped tunnel, crashed server),
+                # go to the fallback model instead of failing every remaining paper.
+                logger.warning(
+                    f"[loop guard] {type(exc).__name__}: {str(exc)[:200]} -> falling back to "
+                    f"{self.fallback.model_name}"
+                )
                 return self.fallback._invoke(messages, callbacks)
         return self._invoke_once(
             messages,

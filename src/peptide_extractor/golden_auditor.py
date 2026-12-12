@@ -1347,20 +1347,32 @@ def audit_run_against_golden(
         def _adjudicate_item(
             item: _PreparedAuditItem,
         ) -> tuple[DisagreementVerdict, float | None, str]:
-            return adjudicate_candidate(
-                item.cand,
-                evidence_tag=item.tag,
-                source_quote=item.quote,
-                image_bytes=item.img_bytes,
-                field_adjudicator=field_adjudicator,
-                unmatched_adjudicator=unmatched_adjudicator,
-                manual_only_adjudicator=manual_only_adjudicator,
-                paper_context=item.paper_context,
-                llm_summary_context=item.llm_summary_context,
-                resolution_note=item.resolution_note,
-                max_retries=max_retries,
-                retry_delay=retry_delay,
-            )
+            try:
+                return adjudicate_candidate(
+                    item.cand,
+                    evidence_tag=item.tag,
+                    source_quote=item.quote,
+                    image_bytes=item.img_bytes,
+                    field_adjudicator=field_adjudicator,
+                    unmatched_adjudicator=unmatched_adjudicator,
+                    manual_only_adjudicator=manual_only_adjudicator,
+                    paper_context=item.paper_context,
+                    llm_summary_context=item.llm_summary_context,
+                    resolution_note=item.resolution_note,
+                    max_retries=max_retries,
+                    retry_delay=retry_delay,
+                )
+            except Exception as exc:
+                # One failed call must not discard the verdicts of all other (already paid) calls.
+                logger.warning(
+                    f"Adjudication failed for {item.cand.pmid}/{item.cand.sequence} "
+                    f"({item.cand.audit_type}): {type(exc).__name__}: {str(exc)[:200]}"
+                )
+                return (
+                    DisagreementVerdict.AMBIGUOUS_NEEDS_HUMAN,
+                    0.0,
+                    f"Adjudication call failed: {type(exc).__name__}: {str(exc)[:200]}",
+                )
 
         if max_concurrency > 1 and len(prepared_items) > 1:
             with ThreadPoolExecutor(

@@ -714,6 +714,9 @@ class GrobidClient:
                 f"or set the GROBID_URL environment variable."
             ) from e
 
+        if response.status_code == 503:
+            # GROBID answers 503 when all its workers are busy; worth retrying.
+            raise ConnectionError(f"GROBID at {self.base_url} is busy (HTTP 503)")
         if response.status_code != 200:
             raise RuntimeError(
                 f"GROBID processing failed with HTTP {response.status_code}: {response.text[:500]}"
@@ -731,7 +734,7 @@ def pdf_to_tei_xml(
     **grobid_kwargs,
 ) -> str:
     """Converts a PDF document to TEI XML via GROBID."""
-    if backend not in ("grobid"):
+    if backend not in ("grobid", "auto"):
         raise ValueError(
             f"Unknown PDF backend: '{backend}'. Supported: 'grobid'."
         )

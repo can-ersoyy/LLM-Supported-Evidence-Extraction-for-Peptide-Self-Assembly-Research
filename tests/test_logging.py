@@ -335,7 +335,7 @@ def test_evaluation_records_and_logs_failed_entries(memory_db, tmp_path, monkeyp
         s.add(PeptideEntry(id=101, paper_id=10, pmid="333", sequence="KLVFF", length=5))
         s.commit()
 
-    def mock_evaluate(extraction, fulltext):
+    def mock_evaluate(extraction, fulltext, **_kwargs):
         return ExtractionEvaluation(groundness_rate=1.0, completeness_rate=1.0)
 
     monkeypatch.setattr(PaperContent, "get_content", lambda self: "<article/>")
@@ -614,7 +614,7 @@ def test_run_evaluation_retries_external_errors_only(memory_db, tmp_path, monkey
 
     attempts = {201: 0, 202: 0}
 
-    def mock_evaluate(extraction, fulltext):
+    def mock_evaluate(extraction, fulltext, **_kwargs):
         attempts[extraction.id] += 1
         if extraction.id == 201 and attempts[201] == 1:
             raise TimeoutError("Temporary LLM timeout")

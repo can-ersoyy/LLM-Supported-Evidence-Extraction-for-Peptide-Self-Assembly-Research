@@ -95,7 +95,7 @@ class LLMCache:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
-        self._conn = sqlite3.connect(str(self.path), check_same_thread=False)
+        self._conn = sqlite3.connect(str(self.path), check_same_thread=False, timeout=30)
         self._conn.execute(
             """CREATE TABLE IF NOT EXISTS llm_cache (
                 key TEXT PRIMARY KEY,

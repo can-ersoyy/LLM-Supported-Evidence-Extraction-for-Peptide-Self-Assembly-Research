@@ -312,6 +312,9 @@ def run_pipeline(config, log_to_file):
             fails, identifier = run_evaluation(
                 run_identifier=run_identifier,
                 log_to_file=step_enabled,
+                provider=eval_cfg.get("provider"),
+                model_name=eval_cfg.get("model_name"),
+                base_url=eval_cfg.get("base_url"),
                 **retry_opts,
                 # Without a filter the golden (manual) rows would be evaluated too, one LLM call each.
                 **_with_default_selector(

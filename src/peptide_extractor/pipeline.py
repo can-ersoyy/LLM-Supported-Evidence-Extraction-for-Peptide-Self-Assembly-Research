@@ -961,34 +961,68 @@ def run_evaluation(
     log_to_file: Optional[bool] = None,
     max_retries: int = 0,
     retry_delay: float = 2.0,
+    provider: Optional[str] = None,
+    model_name: Optional[str] = None,
+    base_url: Optional[str] = None,
     **kwargs,
 ):
+    """Reference-free evaluation of PeptideEntry rows selected by ``kwargs``.
+
+    ``provider``/``model_name``/``base_url`` choose the groundedness judge; without
+    them evaluate_extraction's default (Ollama deepseek-r1:8b) is used.
+    """
     if run_identifier is None:
         run_identifier = int(time.time())
 
+    judge = None
+    if provider is not None or model_name is not None:
+        from peptide_extractor.evaluation import (
+            GROUNDNESS_CHECK_SYSTEM_PROMPT,
+            GroundnessVerdict,
+        )
+        from peptide_extractor.llm import LLMController
+
+        judge = LLMController(
+            provider=provider or "google_genai",
+            model_name=model_name or "gemini-3.5-flash-lite",
+            system_prompt=GROUNDNESS_CHECK_SYSTEM_PROMPT,
+            structured_output=GroundnessVerdict,
+            base_url=base_url,
+        )
+
     def _evaluate(session: Session):
+        from peptide_extractor.evaluation import prepare_fulltext_for_evaluation
+        from peptide_extractor.parsers import add_sentences, parse_xml
 
         extractions_to_evaluate = get_records(PeptideEntry, session=session, **kwargs)
         failed_entries = []
+        # paper_id -> (fulltext, parsed tree); parsing (spaCy, GROBID for PDFs) once per paper
+        paper_cache: Dict[int, tuple] = {}
 
         for extraction in extractions_to_evaluate:
             try:
                 paper_for_extraction = extraction.paper_id
-                paper_content = get_paper_content_by_paper_id(
-                    paper_for_extraction, session
-                )
-
-                if paper_content is None:
-                    raise ValueError(
-                        f"No paper content found for peptide {extraction.id}"
+                if paper_for_extraction not in paper_cache:
+                    paper_content = get_paper_content_by_paper_id(
+                        paper_for_extraction, session
                     )
-
-                paper_fulltext = paper_content.get_content()
+                    if paper_content is None:
+                        raise ValueError(
+                            f"No paper content found for peptide {extraction.id}"
+                        )
+                    text = prepare_fulltext_for_evaluation(paper_content.get_content())
+                    paper_cache[paper_for_extraction] = (
+                        text,
+                        add_sentences(parse_xml(text)),
+                    )
+                paper_fulltext, paper_tree = paper_cache[paper_for_extraction]
 
                 evaluation = retry_on_external_error(
                     evaluate_extraction,
                     extraction,
                     paper_fulltext,
+                    model=judge,
+                    paper_tree=paper_tree,
                     max_retries=max_retries,
                     retry_delay=retry_delay,
                     context=f"evaluation peptide {extraction.id}",

@@ -149,11 +149,30 @@ DEFAULT_STRUCTURAL_FIELDS = [
 ]
 
 
+def prepare_fulltext_for_evaluation(raw_content) -> str:
+    """Text the evaluation checks against: JATS/TEI XML as-is, PDFs converted to TEI via GROBID.
+
+    Evidence-span node IDs of PDF papers come from the GROBID TEI tree, so the raw
+    PDF bytes cannot be used (``parse_xml(bytes)`` / ``str in bytes`` fail).
+    """
+    if isinstance(raw_content, bytes):
+        if raw_content.lstrip().startswith(b"%PDF"):
+            from peptide_extractor.parsers import pdf_to_tei_xml
+
+            return pdf_to_tei_xml(raw_content, backend="grobid", tei_coordinates=["figure"])
+        return raw_content.decode("utf-8", errors="replace")
+    return raw_content
+
+
 def evaluate_extraction(
     extraction: PeptideEntry,
     fulltext: str,
     model: Optional["LLMController"] = None,
+    paper_tree=None,
 ) -> ExtractionEvaluation:
+    """Score one entry. Pass ``paper_tree`` (parsed ``fulltext`` with sentences) to avoid
+    re-parsing the paper for every entry."""
+    fulltext = prepare_fulltext_for_evaluation(fulltext)
     if model is None:
         from peptide_extractor.llm import LLMController
 
@@ -209,8 +228,7 @@ def evaluate_extraction(
 
     # 1. Check fields that use EvidenceSpan (via location)
 
-    root_node = parse_xml(fulltext)
-    with_sentences = add_sentences(root_node)
+    with_sentences = paper_tree if paper_tree is not None else add_sentences(parse_xml(fulltext))
     field_value_quote_list = []
     for field in extracted_evidence_fields:
         location = evidence_span.get(field)

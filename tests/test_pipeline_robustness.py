@@ -328,3 +328,58 @@ def test_cli_default_selectors():
     assert _with_default_selector({"id": [1]}, _PAPER_SELECTORS, {"status": "x"}, "s") == {"id": [1]}
     assert _with_default_selector({"limit": 3}, _PAPER_SELECTORS, {"status": "x"}, "s") == {"limit": 3, "status": "x"}
     assert _section({"relevance": None}, "relevance") == {}
+
+
+# --------------------------------------------------------------------------- second pass
+
+
+def test_agentic_config_rejects_misspelled_options():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        AgenticExtractionConfig(table_split_part=2)
+
+
+def test_grobid_busy_503_is_retryable_connection_error():
+    from peptide_extractor.parsers import GrobidClient
+
+    busy = MagicMock(status_code=503, text="busy")
+    with patch("peptide_extractor.parsers.requests.post", return_value=busy):
+        with pytest.raises(ConnectionError):
+            GrobidClient(base_url="http://g").process_fulltext_document(b"%PDF-1.4")
+
+
+def test_evaluation_converts_pdf_bytes_to_tei():
+    from peptide_extractor.evaluation import prepare_fulltext_for_evaluation
+
+    with patch("peptide_extractor.parsers.pdf_to_tei_xml", return_value="<TEI/>") as conv:
+        assert prepare_fulltext_for_evaluation(b"%PDF-1.7 ...") == "<TEI/>"
+    conv.assert_called_once()
+    assert prepare_fulltext_for_evaluation("<article/>") == "<article/>"
+    assert prepare_fulltext_for_evaluation(b"<article/>") == "<article/>"
+
+
+def test_unreachable_ollama_falls_back_to_other_model():
+    import httpx
+
+    from peptide_extractor.llm import LLMController
+    from peptide_extractor.schemas import RelevanceResult
+
+    fallback = MagicMock()
+    fallback.model_name = "gemini"
+    fallback._invoke.return_value = "fallback answer"
+    ctrl = LLMController(
+        provider="ollama",
+        model_name="gemma4:26b",
+        structured_output=RelevanceResult,
+        llm=MagicMock(),
+        loop_guard=True,
+        fallback=fallback,
+    )
+    with patch.object(ctrl, "_guarded_ollama_call", side_effect=httpx.ConnectError("refused")):
+        assert ctrl._invoke([]) == "fallback answer"
+
+    # Other errors (e.g. a bad request) are not hidden behind the fallback.
+    with patch.object(ctrl, "_guarded_ollama_call", side_effect=ValueError("bad")):
+        with pytest.raises(ValueError):
+            ctrl._invoke([])

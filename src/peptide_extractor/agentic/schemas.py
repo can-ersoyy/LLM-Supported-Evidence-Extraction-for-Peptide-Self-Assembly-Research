@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from peptide_extractor.db.peptide_entry import (
     PeptideConjugateMixture,
@@ -182,6 +182,9 @@ class AgenticExtractionConfig(BaseModel):
     Supports heterogeneous SLM-first setups (e.g., cheap local Ollama or flash models
     for scouting/extraction and an independent model family for reviewing/refining).
     """
+
+    # A misspelled option must fail loudly instead of silently running the default.
+    model_config = ConfigDict(extra="forbid")
 
     provider: str = "google_genai"
     model_name: str = "gemma-4-31b-it"

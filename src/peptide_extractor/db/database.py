@@ -31,7 +31,11 @@ def get_engine(db_url: Optional[str] = None, echo: bool = False) -> Engine:
         if sqlite_file_path and sqlite_file_path != ":memory:":
             Path(sqlite_file_path).parent.mkdir(parents=True, exist_ok=True)
 
-    connect_args = {"check_same_thread": False} if url.startswith("sqlite") else {}
+    # timeout: wait up to 30 s for another process's write lock instead of failing
+    # immediately with "database is locked" (e.g. two experiment runs at once).
+    connect_args = (
+        {"check_same_thread": False, "timeout": 30} if url.startswith("sqlite") else {}
+    )
     return create_engine(url, echo=echo, connect_args=connect_args)
 
 
