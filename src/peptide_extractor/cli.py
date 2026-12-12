@@ -295,6 +295,7 @@ def run_pipeline(config, log_to_file):
             "peptideminer_protocol",
             "hybrid_protocol",
             "agentic_config",
+            "skip_extracted",
         ):
             if opt in ext_cfg:
                 ext_kwargs.setdefault(opt, ext_cfg[opt])

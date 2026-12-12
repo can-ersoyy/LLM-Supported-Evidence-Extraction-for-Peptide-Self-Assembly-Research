@@ -31,7 +31,7 @@ from peptide_extractor.experiments.runtime import live_call_count
 from peptide_extractor.db import DatasetSubset
 from peptide_extractor.schemas import RelevanceResult
 from peptide_extractor.evaluation import evaluate_extraction
-from peptide_extractor.db.peptide_entry import ExtractionMethod, PeptideEntry
+from peptide_extractor.db.peptide_entry import ExtractionMethod, ExtractionMode, PeptideEntry
 from peptide_extractor.db import peptide_llm_entry_to_peptide_entry
 from peptide_extractor.extraction import run_extraction
 from peptide_extractor.parsers import (
@@ -727,6 +727,24 @@ def ingest_manual_pdfs(
             return _ingest(s)
 
 
+def expected_extraction_method(
+    agentic: bool = False,
+    pass_pdf_directly: bool = False,
+    tables_as_images: bool = False,
+    images_as_images: bool = False,
+    factored_extraction: bool = True,
+) -> ExtractionMethod:
+    """The ``extraction_method`` run_peptide_extraction records for these settings
+    (direct PDF applies to PDF content, which pass_pdf_directly enforces)."""
+    if agentic:
+        return ExtractionMethod.AGENTIC
+    if pass_pdf_directly:
+        return ExtractionMethod.DIRECT_PDF
+    if tables_as_images or images_as_images:
+        return ExtractionMethod.FACTORED if factored_extraction else ExtractionMethod.MULTIMODAL_BLOCKS
+    return ExtractionMethod.TEXT
+
+
 def run_peptide_extraction(
     session: Optional[Session] = None,
     save: bool = True,
@@ -755,9 +773,17 @@ def run_peptide_extraction(
     audit_model_name: Optional[str] = None,
     max_retries: int = 0,
     retry_delay: float = 2.0,
+    skip_extracted: bool = False,
     **kwargs,
 ) -> tuple[List[int], int]:
-    """Run peptide extraction"""
+    """Run peptide extraction on the papers selected by ``kwargs`` (PaperMetadata filters,
+    ``limit``/``offset``).
+
+    ``skip_extracted``: leave out papers that already have LLM entries from the same ``model_name``
+    and extraction method, before ``limit`` is applied, so re-running a config continues with the
+    next papers instead of extracting the same ones again. A paper whose earlier extraction found
+    no peptides has no entries and is therefore extracted again.
+    """
     if run_identifier is None:
         run_identifier = int(time.time())
 
@@ -789,7 +815,35 @@ def run_peptide_extraction(
 
     def _run(session: Session):
 
-        papers_to_extract = get_paper_metadatas(session, **kwargs)
+        if skip_extracted:
+            method = expected_extraction_method(
+                agentic=agentic,
+                pass_pdf_directly=pass_pdf_directly,
+                tables_as_images=tables_as_images,
+                images_as_images=images_as_images,
+                factored_extraction=factored_extraction,
+            )
+            done = set(
+                session.exec(
+                    select(PeptideEntry.paper_id).where(
+                        PeptideEntry.extraction_mode == ExtractionMode.LLM,
+                        PeptideEntry.model == model_name,
+                        PeptideEntry.extraction_method == method,
+                    )
+                ).all()
+            )
+            filters = {k: v for k, v in kwargs.items() if k not in ("limit", "offset")}
+            candidates = get_paper_metadatas(session, **filters)
+            remaining = [p for p in candidates if p.id not in done]
+            offset = kwargs.get("offset") or 0
+            limit = kwargs.get("limit")
+            papers_to_extract = remaining[offset : offset + limit if limit is not None else None]
+            logger.info(
+                f"skip_extracted: {len(candidates) - len(remaining)} of {len(candidates)} selected papers "
+                f"already have {method.value} entries from {model_name}; extracting {len(papers_to_extract)}"
+            )
+        else:
+            papers_to_extract = get_paper_metadatas(session, **kwargs)
         failed_paper_ids = []
 
         for paper in papers_to_extract:

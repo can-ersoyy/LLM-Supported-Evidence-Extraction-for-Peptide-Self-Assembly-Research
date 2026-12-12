@@ -5,8 +5,8 @@
 #
 # Works on a new, empty database with only GOOGLE_API_KEY and NCBI_API_KEY in .env (OPEN_ALEX_API_KEY
 # recommended). This example finds 7 open-access papers and costs a few cents.
-# Re-running: relevance and fetch_fulltext only handle papers not done yet; extraction makes a new
-# run (new run_identifier) on up to `limit` usable papers, and evaluation checks that run's entries.
+# Re-running: relevance, fetch_fulltext and (skip_extracted) extraction only handle papers not done yet;
+# each extraction is a new run (new run_identifier), and evaluation checks that run's entries.
 # Results: SQLite database data/peptide-extractor.db (table peptide_entry), logs in data/logs/<step>/.
 # The command exits with code 1 if any step had failures (see the summary at the end of the log).
 # -------------------------------------------------------------------------------------
@@ -59,6 +59,8 @@ extraction:
     figure_derender: true
     table_split_parts: 2
     table_split_min_cells: 60
+  skip_extracted: true     # leave out papers that already have entries from this model + method,
+                           # so each re-run continues with the next papers (false: extract them again)
   kwargs:
     limit: 5               # at most 5 papers per run; remove to extract every usable paper
 

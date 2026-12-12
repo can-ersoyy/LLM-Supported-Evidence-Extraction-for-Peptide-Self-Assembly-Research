@@ -278,3 +278,47 @@ def test_cli_evaluation_run_identifier_filter_from_config(tmp_path, monkeypatch)
 def test_cli_exit_code_1_when_a_step_fails(tmp_path, monkeypatch):
     result, _ = _run_extract_then_evaluate(tmp_path, monkeypatch, eval_fails=[1, 2])
     assert result.exit_code == 1
+
+
+def test_skip_extracted_continues_with_next_papers(db_session: Session, monkeypatch):
+    from peptide_extractor.db.peptide_entry import ExtractionMethod, PeptideEntry
+
+    for i in range(1, 5):
+        _seed_paper(db_session, i)
+    # Paper 1: already extracted by this model + method -> skipped.
+    # Paper 2: extracted, but by another model -> still to do. Paper 3: other method -> still to do.
+    db_session.add_all([
+        PeptideEntry(paper_id=1, pmid=str(2000 + 1), sequence="KLVFF", length=5, extraction_mode=ExtractionMode.LLM,
+                     model="m", extraction_method=ExtractionMethod.AGENTIC),
+        PeptideEntry(paper_id=2, pmid=str(2000 + 2), sequence="KLVFF", length=5, extraction_mode=ExtractionMode.LLM,
+                     model="other", extraction_method=ExtractionMethod.AGENTIC),
+        PeptideEntry(paper_id=3, pmid=str(2000 + 3), sequence="KLVFF", length=5, extraction_mode=ExtractionMode.LLM,
+                     model="m", extraction_method=ExtractionMethod.TEXT),
+    ])
+    db_session.commit()
+
+    seen = []
+    def no_content(paper_id, session, format=None):
+        seen.append(paper_id)
+        return None  # stop before any LLM call
+    monkeypatch.setattr(pipeline, "get_paper_content_by_paper_id", no_content)
+
+    pipeline.run_peptide_extraction(session=db_session, save=False, model_name="m", agentic=True,
+                                    delay_seconds=0, skip_extracted=True, limit=2)
+    assert seen == [2, 3]  # limit applies after skipping paper 1
+
+    seen.clear()
+    pipeline.run_peptide_extraction(session=db_session, save=False, model_name="m", agentic=True,
+                                    delay_seconds=0, limit=2)
+    assert seen == [1, 2]  # default: no skipping
+
+
+def test_expected_extraction_method_matches_recorded_methods():
+    from peptide_extractor.db.peptide_entry import ExtractionMethod
+    from peptide_extractor.pipeline import expected_extraction_method as m
+
+    assert m(agentic=True, pass_pdf_directly=True) == ExtractionMethod.AGENTIC
+    assert m(pass_pdf_directly=True) == ExtractionMethod.DIRECT_PDF
+    assert m(tables_as_images=True) == ExtractionMethod.FACTORED
+    assert m(images_as_images=True, factored_extraction=False) == ExtractionMethod.MULTIMODAL_BLOCKS
+    assert m() == ExtractionMethod.TEXT
