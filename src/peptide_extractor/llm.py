@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from peptide_extractor.db.paper_metadata import PaperMetadata
 from peptide_extractor.env import load_env
+from peptide_extractor.logging_utils import log_long
 from peptide_extractor.loop_guard import (
     MIN_SEQUENCES_FOR_SHRINK_CHECK,
     RETRY_MIN_KEEP,
@@ -364,10 +365,10 @@ class LLMController:
         if should_stream:
             callbacks = [StreamingTokenPrinter()]
             res = self._invoke(messages, callbacks=callbacks)
-            logger.info(f"LLM output: {res}")
+            log_long(logger, "LLM output", res)
         else:
             res = self._invoke(messages)
-            logger.info(f"LLM output: {res}")
+            log_long(logger, "LLM output", res)
 
         if isinstance(res, dict) and self.structured_output:
             return self.structured_output(**res)
@@ -427,7 +428,7 @@ class LLMController:
         else:
             res = self._invoke(messages)
 
-        logger.info(f"LLM output: {res}")
+        log_long(logger, "LLM output", res)
         if isinstance(res, dict) and self.structured_output:
             return self.structured_output(**res)
         return res

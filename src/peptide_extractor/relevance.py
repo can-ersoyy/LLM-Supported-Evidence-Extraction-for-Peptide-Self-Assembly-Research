@@ -1,6 +1,7 @@
 from peptide_extractor.env import load_env
 from peptide_extractor.schemas import BulkRelevanceResults
 from peptide_extractor.llm import LLMController
+from peptide_extractor.logging_utils import log_long
 from peptide_extractor.schemas import RelevanceResult
 import logging
 import time
@@ -180,7 +181,7 @@ def bulk_screen_papers(
             prepared_batch = [
                 (paper.id, paper.title, paper.abstract) for paper in current_batch
             ]
-            logger.info(prepared_batch)
+            log_long(logger, "Screening batch", prepared_batch)
 
             relevance_results: BulkRelevanceResults = retry_on_external_error(
                 classifier.bulk_classify_paper,

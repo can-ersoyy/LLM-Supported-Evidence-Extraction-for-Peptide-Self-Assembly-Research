@@ -71,6 +71,23 @@ def _with_default_selector(kwargs: dict, selectors: tuple, default: dict, step: 
     return {**kwargs, **default}
 
 
+def _evaluation_filters(kwargs: dict, extraction_run_id: "int | None") -> dict:
+    """Entry filters for the evaluation step.
+
+    Without a filter the golden (manual) rows would be evaluated too, one LLM call each; after an
+    extraction step in the same run only that run's entries (not every earlier run again).
+    ``run_identifier`` in the config selects entries; run_evaluation calls that ``entry_run_identifier``
+    because its own ``run_identifier`` names the evaluation run.
+    """
+    default = {"extraction_mode": ExtractionMode.LLM}
+    if extraction_run_id is not None:
+        default["run_identifier"] = extraction_run_id
+    filters = _with_default_selector(kwargs, _ENTRY_SELECTORS, default, "evaluation")
+    if "run_identifier" in filters:
+        filters["entry_run_identifier"] = filters.pop("run_identifier")
+    return filters
+
+
 @click.group()
 def cli():
     """Peptide Extractor CLI"""
@@ -328,15 +345,7 @@ def run_pipeline(config, log_to_file):
                 model_name=eval_cfg.get("model_name"),
                 base_url=eval_cfg.get("base_url"),
                 **retry_opts,
-                # Without a filter the golden (manual) rows would be evaluated too, one LLM call each;
-                # after an extraction step only that run's entries (not every earlier run again).
-                **_with_default_selector(
-                    dict(eval_cfg.get("kwargs") or {}),
-                    _ENTRY_SELECTORS,
-                    {"extraction_mode": ExtractionMode.LLM}
-                    | ({"run_identifier": extraction_run_id} if extraction_run_id is not None else {}),
-                    "evaluation",
-                ),
+                **_evaluation_filters(dict(eval_cfg.get("kwargs") or {}), extraction_run_id),
             )
             end_time = time.time()
             logger.info(

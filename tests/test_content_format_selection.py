@@ -6,6 +6,7 @@ from sqlmodel import SQLModel, Session, create_engine, select
 
 from peptide_extractor import pipeline
 from peptide_extractor.cli import cli
+from peptide_extractor.db.peptide_entry import ExtractionMode
 from peptide_extractor.db.paper_content import (
     PaperContent,
     get_paper_content_by_paper_id,
@@ -242,3 +243,38 @@ extraction:
     assert mock_fetch.call_args.kwargs["content_format"] == "pdf"
     assert mock_extract.call_args.kwargs["content_format"] == "pdf"
     assert mock_extract.call_args.kwargs["pass_pdf_directly"] is True
+
+
+def _run_extract_then_evaluate(tmp_path, monkeypatch, eval_fails, eval_kwargs=""):
+    mock_extract = MagicMock(return_value=([], 222))
+    mock_eval = MagicMock(return_value=(eval_fails, 333))
+    monkeypatch.setattr("peptide_extractor.cli.run_peptide_extraction", mock_extract)
+    monkeypatch.setattr("peptide_extractor.cli.run_evaluation", mock_eval)
+    yaml_file = tmp_path / "config.yaml"
+    yaml_file.write_text(f"steps: [extraction, evaluation]\nextraction:\n  run_identifier: 222\n{eval_kwargs}")
+    result = CliRunner().invoke(cli, ["run_pipeline", "-c", str(yaml_file)])
+    return result, mock_eval
+
+
+def test_cli_evaluation_defaults_to_the_extraction_run(tmp_path, monkeypatch):
+    result, mock_eval = _run_extract_then_evaluate(tmp_path, monkeypatch, eval_fails=[])
+    assert result.exit_code == 0, result.output
+    kw = mock_eval.call_args.kwargs
+    # The entries' run id must not collide with run_evaluation's own run_identifier.
+    assert kw["entry_run_identifier"] == 222
+    assert kw["extraction_mode"] == ExtractionMode.LLM
+
+
+def test_cli_evaluation_run_identifier_filter_from_config(tmp_path, monkeypatch):
+    result, mock_eval = _run_extract_then_evaluate(
+        tmp_path, monkeypatch, eval_fails=[],
+        eval_kwargs="evaluation:\n  run_identifier: 555\n  kwargs:\n    run_identifier: 111\n",
+    )
+    assert result.exit_code == 0, result.output
+    kw = mock_eval.call_args.kwargs
+    assert kw["run_identifier"] == 555 and kw["entry_run_identifier"] == 111
+
+
+def test_cli_exit_code_1_when_a_step_fails(tmp_path, monkeypatch):
+    result, _ = _run_extract_then_evaluate(tmp_path, monkeypatch, eval_fails=[1, 2])
+    assert result.exit_code == 1

@@ -33,6 +33,16 @@ STEP_NAME_MAP: Dict[str, str] = {
 _active_handlers: Dict[str, Tuple[logging.Handler, int]] = {}
 
 
+def log_long(log: logging.Logger, label: str, value: Any, limit: int = 300) -> None:
+    """Log ``value`` at INFO, cut to ``limit`` characters; the full value goes to DEBUG."""
+    text = str(value)
+    if len(text) <= limit:
+        log.info(f"{label}: {text}")
+        return
+    log.info(f"{label}: {text[:limit]}... ({len(text)} chars; full text at log_level DEBUG)")
+    log.debug(f"{label} (full): {text}")
+
+
 def get_project_root() -> Path:
     """Return the absolute path to the project root directory."""
     return Path(__file__).resolve().parent.parent.parent

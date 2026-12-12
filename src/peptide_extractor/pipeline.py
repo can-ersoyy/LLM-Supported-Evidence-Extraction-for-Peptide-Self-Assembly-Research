@@ -16,6 +16,7 @@ from peptide_extractor.visualization import (
 )
 from peptide_extractor.logging_utils import (
     step_logger,
+    log_long,
     is_file_logging_enabled,
     get_project_root,
     LOG_TO_FILE as _DEFAULT_LOG_TO_FILE,
@@ -507,7 +508,7 @@ def fetch_paper_fulltexts(
 
     def _fetch(session: Session):
         papers_to_retrieve = get_paper_metadatas(**kwargs, session=session)
-        logger.info(papers_to_retrieve)
+        log_long(logger, f"Fetching full texts for {len(papers_to_retrieve)} papers", papers_to_retrieve)
 
         success_count = 0
         fail_count = 0
@@ -970,9 +971,13 @@ def run_evaluation(
     provider: Optional[str] = None,
     model_name: Optional[str] = None,
     base_url: Optional[str] = None,
+    entry_run_identifier: Optional[int] = None,
     **kwargs,
 ):
     """Reference-free evaluation of PeptideEntry rows selected by ``kwargs``.
+
+    ``run_identifier`` names this evaluation run; to evaluate the entries of one extraction
+    run, pass that run's id as ``entry_run_identifier``.
 
     ``provider``/``model_name``/``base_url`` choose the groundedness judge; without
     them evaluate_extraction's default (gemini-3.5-flash-lite) is used.
@@ -1000,7 +1005,10 @@ def run_evaluation(
         from peptide_extractor.evaluation import prepare_fulltext_for_evaluation
         from peptide_extractor.parsers import add_sentences, parse_xml
 
-        extractions_to_evaluate = get_records(PeptideEntry, session=session, **kwargs)
+        filters = dict(kwargs)
+        if entry_run_identifier is not None:
+            filters["run_identifier"] = entry_run_identifier
+        extractions_to_evaluate = get_records(PeptideEntry, session=session, **filters)
         failed_entries = []
         # paper_id -> (fulltext, parsed tree); parsing (spaCy, GROBID for PDFs) once per paper
         paper_cache: Dict[int, tuple] = {}
