@@ -206,6 +206,7 @@ uv run pytest --cov=peptide_extractor
 > **Maintainer's machine**: the environment lives in a Distrobox container named `idp-dev`. If `uv` or the `.venv` is
 > missing in your shell, check whether you are already inside it (`cat /run/.containerenv` shows `name="idp-dev"`);
 > if not, prefix commands with `distrobox enter idp-dev --`. Other machines don't need Distrobox.
+> GROBID from inside `idp-dev` (no Docker/Podman there): `distrobox-host-exec podman-compose up -d grobid`.
 
 ### 5.2 Running the pipeline
 

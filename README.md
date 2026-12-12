@@ -80,8 +80,8 @@ uv sync
 cp .env.example .env            # then fill in the keys you need (table below)
 
 # 4. GROBID on localhost:8070 (used whenever a paper has no PMC XML)
-docker compose up -d grobid
-curl -s localhost:8070/api/isalive   # -> true
+docker compose up -d grobid          # Podman: podman-compose up -d grobid
+curl -s localhost:8070/api/isalive   # -> true (the first start takes ~1 min)
 
 # 5. Database (data/peptide-extractor.db): a new empty one: create the tables, mark them up to date for Alembic
 #    (maintainers: uv run python data/sync_db.py pull fetches the shared one instead)
