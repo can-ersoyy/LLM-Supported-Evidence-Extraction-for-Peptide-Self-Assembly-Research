@@ -5,11 +5,12 @@
 #
 #   Needs:   GOOGLE_API_KEY in .env, GROBID running (docker compose up -d grobid)
 #   Run:     uv run python -m peptide_extractor.cli experiment run experiments/presets/gemini.yaml
-#   Result:  dev10 condition F1 ~57.7 (57.1-58.3), ~$0.066 per paper, ~5 min per dev10 repeat
+#   Result:  dev10 condition F1 ~64.0 (1 repeat, figure_curves), ~$0.056 per paper, ~5 min per dev10 repeat
 #            (fresh; a fully cached re-run takes under a minute and costs $0)
 #
 # Same settings as history/gemini/table_split.yaml (identical spec hash, so it reuses that
-# run's LLM cache). The history/ chain documents how each setting below was chosen.
+# run's LLM cache); since figure_curves (code change) the figure calls differ.
+# The history/ chain documents how each setting below was chosen.
 # All agentic_config fields: AgenticExtractionConfig in src/peptide_extractor/agentic/schemas.py
 # -------------------------------------------------------------------------------------
 name: gemini

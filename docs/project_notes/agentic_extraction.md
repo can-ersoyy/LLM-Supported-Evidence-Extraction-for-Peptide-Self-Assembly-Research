@@ -123,7 +123,7 @@ Each agent runs a narrow, single-hop prompt with strict Pydantic structured outp
 
 ### 3.4 `FigureExtractorAgent` (Stage 2C)
 - **Purpose**: Inspects non-scheme figure images (`enable_figure_extraction=True`) and extracts condition-level assembly outcomes from **2D phase diagrams**, **parameter sweeps** (pH, concentration, temperature, solvent ratio), and **vial-inversion / gelation photo grids** into `TableExtractionResult`.
-- **Selective Filtering**: Explicitly returns `rows: []` for pure micrographs (TEM/SEM/AFM/Cryo-EM without a phase grid), spectra/diffractograms (CD/FTIR/NMR/XRD/UV-Vis), rheological/kinetic/release curves, and conceptual cartoons, preventing fabricated digitization of continuous curves.
+- **Selective Filtering**: Micrographs give rows only when the panels or caption name tested conditions and the observed morphology. Measured-signal curves (fluorescence/CD/NMR/modulus vs. concentration, temperature, pH or time), melting / gel-to-sol (`T_gel`) curves and variable-temperature spectra give no rows (the `figure_derender` pass returns no points for them), and every figure row must carry a `type` (`figure_curves`: Cond P 46.5 → 54.6 on dev10). Phase diagrams and critical-concentration boundaries are still read point by point.
 - **Trace**: `AgenticExtractionTrace.figures_processed` records how many figure images were evaluated.
 
 ### 3.5 `ReviewerAgent` (Stage 4A)
