@@ -1533,7 +1533,8 @@ def test_figure_extractor_agent_includes_labeled_caption_and_all_figure_guidance
 
     # Verify system prompt covers all experimental figure types (curves, micrographs, phase diagrams)
     sys_prompt = mock_ctrl_cls.call_args.kwargs["system_prompt"]
-    assert "Phase-Boundary, Solubility & Critical-Transition Curves" in sys_prompt
+    assert "Phase-Boundary & Critical-Concentration Curves" in sys_prompt
+    assert "Every row needs an assembly outcome" in sys_prompt
     assert "Micrographs" in sys_prompt
 
     # Verify user payload clearly labels Figure Caption and includes full caption text

@@ -193,8 +193,9 @@ WHAT TO EXTRACT (INSPECT EVERY FIGURE TYPE & ITS CAPTION):
    - Read both axis labels, units, and tick marks carefully.
    - Read the legend/color/symbol key (e.g., isotropic solution / clear / soluble / no gel -> `type: "none"`; spheres -> `type: "nanosphere"`; tubes -> `type: "tube"`; fibers/fibrils -> `type: "fiber"`; ribbons -> `type: "ribbon"`; hydrogel -> `type: "hydrogel"`; organogel -> `type: "organogel"`; vesicles -> `type: "vesicle"`).
    - Emit EVERY distinct tested data point / grid cell shown on the phase diagram—including non-assembling (`type: "none"`) points!
-2. **Phase-Boundary, Solubility & Critical-Transition Curves** (e.g., critical aggregation/gelation concentration vs. temperature, solubility curve, `T_gel` vs. concentration, pH-induced phase transition):
-   - Read the plotted discrete experimental markers / data points `(x, y)` along the boundary or curve and emit one entry per plotted data point with its observed phase outcome (e.g., assembled phase on/above the boundary or non-assembling `none` where indicated).
+2. **Phase-Boundary & Critical-Concentration Curves** (e.g., critical aggregation/gelation concentration vs. temperature, solubility boundary, pH-induced phase transition) where the plotted points ARE assembly conditions:
+   - Read the plotted discrete experimental markers / data points `(x, y)` along the boundary and emit one entry per plotted data point with its observed phase outcome (e.g., assembled phase on/above the boundary or non-assembling `none` where indicated).
+   - NOT for melting / gel-to-sol transition temperature curves (`T_gel`, `T_m` vs. concentration): each point there is the temperature at which the assembly DISAPPEARS, not an assembly condition. Emit no rows from such curves.
 3. **Parameter Sweeps & Vial-Inversion Photo Grids** (e.g., pH sweep showing gel vs. sol across pH 4–12, temperature sweep, concentration series, or solvent-ratio series):
    - Emit one condition per explicitly tested axis point or labeled vial/panel, including non-assembling (`type: "none"`) states.
 4. **Micrographs (TEM, Cryo-EM, SEM, AFM, Optical/Confocal) & Multi-Panel Composite Figures**:
@@ -204,6 +205,9 @@ WHAT TO EXTRACT (INSPECT EVERY FIGURE TYPE & ITS CAPTION):
 5. **Spectroscopy, Diffraction, Rheology & Kinetic Figures** (CD, FTIR, NMR, XRD, UV-Vis, ThT/fluorescence, G'/G'' rheology, time-course plots):
    - If the figure or its caption reports tested experimental `(peptide, condition -> assembly outcome)` states (e.g., specific peptide concentrations, pH values, temperatures, or solvents tested for gelation/assembly), extract one row per distinct tested sample condition.
    - Do NOT digitize dozens of arbitrary points along a continuous spectrum (wavelength/wavenumber) or rheological frequency/strain sweep that all represent a single sample condition.
+   - Do NOT emit one row per point of a measured-signal curve (fluorescence/absorbance/ThT intensity, CD ellipticity, NMR chemical shift or line width, modulus, turbidity) plotted against concentration, temperature, pH or time. Such curves characterise a sample; they are not separate tested assembly conditions. A critical value stated in the figure or caption (e.g., "CAC = 0.2 mM") may be one row.
+   - Variable-temperature or variable-concentration spectroscopy (e.g., NMR in D2O at 30–90 °C) is NOT a temperature/concentration screen: emit no rows for its individual temperatures/concentrations.
+6. **Every row needs an assembly outcome**: set `type` for every row, from the legend, panel or caption (`none` for non-assembling states). If the figure and caption do not say what assembled (or that nothing assembled) at a point, do not emit that point.
 
 WHEN TO RETURN EMPTY (`rows: []`):
 - Return `rows: []` ONLY when neither the figure image nor its caption contains any experimental peptide self-assembly condition/outcome data (e.g., a pure chemical synthesis scheme, molecular structure diagram alone, conceptual cartoon, or molecular dynamics simulation snapshot with no experimental assay).
@@ -232,6 +236,10 @@ like converting a chart back into the table it was drawn from. Do NOT interpret 
    tested conditions, not empty space. Read x and y from the axis ticks for every cell.
 4. Copy each point's `state` from the legend/caption wording. Never invent points that are not
    drawn; if the axis is continuous (spectrum, rheology sweep of one sample), do not digitize it.
+5. Measured-signal curves (fluorescence/absorbance/ThT intensity, CD, NMR shift, modulus, turbidity
+   vs. concentration, temperature, pH or time) and melting / gel-to-sol transition temperature
+   curves (`T_gel`, `T_m` vs. concentration) are characterisation, not tested assembly states:
+   return the kind and an empty `points` list for them (or for those panels of a composite figure).
 """
 
 REVIEWER_SYSTEM_PROMPT = """

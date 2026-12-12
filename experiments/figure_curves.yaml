@@ -1,0 +1,7 @@
+name: figure_curves
+base: gemini
+hypothesis: >
+  Figure prompts no longer turn T_gel/melting curves, measured-signal curves (fluorescence, CD,
+  NMR, modulus) or variable-temperature spectra into one row per point, and every figure row must
+  carry an assembly type. Expect fewer figure false positives (18052148: ~100 type-less rows),
+  higher Cond P, little recall loss. Code change only (prompt); compare with table_split#0.
