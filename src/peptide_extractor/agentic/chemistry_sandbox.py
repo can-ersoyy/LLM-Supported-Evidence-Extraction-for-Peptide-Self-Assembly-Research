@@ -11,6 +11,8 @@ Provides:
 from __future__ import annotations
 
 import re
+from collections import Counter
+from typing import Any
 from collections.abc import Sequence
 
 from peptide_extractor.agentic.schemas import (
@@ -134,8 +136,15 @@ def estimate_peptide_mw(
     n_terminal: str | None = None,
     c_terminal: str | None = None,
     linear_cyclic: str | None = None,
+    conjugate_partner: str | None = None,
 ) -> float | None:
-    """Estimate average molecular weight (Da) from 1-letter sequence and terminal caps."""
+    """Estimate average molecular weight (Da) from 1-letter sequence, terminal caps and conjugate.
+
+    Aromatic/alkyl conjugates (Nap, Fmoc, ferrocene, pyrene, palmitoyl) are usually attached at
+    the N-terminus; their mass is added when the N-terminus itself is free, so a molar
+    concentration of e.g. Nap-FF (n_terminal='Free', conjugate_partner='Naphthalene') converts
+    with the full molecule's mass.
+    """
     seq = (sequence or "").strip().upper()
     if not seq or any(ch not in AA_RESIDUE_MASS_DA for ch in seq):
         return None
@@ -150,6 +159,9 @@ def estimate_peptide_mw(
         c_key = (norm_c or "free").strip().lower()
         mw += N_CAP_MASS_DELTA_DA.get(n_key, 0.0)
         mw += C_CAP_MASS_DELTA_DA.get(c_key, 0.0)
+        conj_key = (conjugate_partner or "").strip().lower()
+        if conj_key and n_key == "free":
+            mw += N_CAP_MASS_DELTA_DA.get(conj_key, 0.0)
     return round(mw, 3)
 
 
@@ -160,6 +172,7 @@ def convert_concentration_to_mg_ml(
     n_terminal: str | None = None,
     c_terminal: str | None = None,
     linear_cyclic: str | None = None,
+    conjugate_partner: str | None = None,
 ) -> float | None:
     """Deterministically convert concentration units (mg/ml, wt%, M, mM, uM) to mg/ml."""
     u = unit.strip().lower().replace("μ", "u").replace("µ", "u")
@@ -170,7 +183,7 @@ def convert_concentration_to_mg_ml(
     if u in {"wt%", "% w/v", "w/v%", "%(w/v)", "% (w/v)"}:
         return round(float(value) * 10.0, 4)
 
-    mw = estimate_peptide_mw(sequence, n_terminal, c_terminal, linear_cyclic)
+    mw = estimate_peptide_mw(sequence, n_terminal, c_terminal, linear_cyclic, conjugate_partner)
     if mw is None:
         return None
     if u in {"m", "mol/l"}:
@@ -203,8 +216,15 @@ def split_sequence_and_caps(
         seq = m_cyc.group(1).strip()
         detected_lin = PeptideLinearity.CYCLIC
 
-    # 2. Strip known N-terminal prefixes
+    # 2. Strip known N-terminal prefixes. In a hyphenated one-letter sequence ("H-F-F") an
+    #    initial "H" is histidine, not the free-amine "H-" notation, so it is kept.
+    hyphen_tokens = [t for t in re.split(r"[-–]", seq) if t.strip()]
+    one_letter_chain = len(hyphen_tokens) >= 3 and all(
+        len(t.strip()) == 1 and t.strip().upper() in VALID_AA_CODES for t in hyphen_tokens
+    )
     for pattern, canonical in _N_PREFIX_PATTERNS:
+        if canonical == "Free" and one_letter_chain:
+            continue
         if pattern.search(seq):
             seq = pattern.sub("", seq, count=1).strip()
             detected_n = canonical
@@ -275,7 +295,7 @@ def _merge_two_entries(primary: PeptideLLMEntry, secondary: PeptideLLMEntry) -> 
     return PeptideLLMEntry(**p_data)
 
 
-def _entry_identity_and_conditions(entry: PeptideLLMEntry) -> tuple[tuple[str, str, str], tuple]:
+def _entry_identity_and_conditions(entry: PeptideLLMEntry) -> tuple[tuple, tuple]:
     """Split an entry into its normalized peptide identity and comparable condition tuple.
 
     Redundant `solvent` values identical to `solution` are normalized to None so that
@@ -296,9 +316,33 @@ def _entry_identity_and_conditions(entry: PeptideLLMEntry) -> tuple[tuple[str, s
         if entry.peptide_concentration is not None
         else None
     )
-    identity = (entry.sequence.strip().upper(), nt, ct)
+    identity: tuple = (entry.sequence.strip().upper(), nt, ct)
     conditions = (etype, sol, effective_solv, vr, temp, ph, conc)
-    return identity, conditions
+    return identity + _stereo_variant(entry), conditions
+
+
+_DEFAULT_CHIRALITY = {"l", "all-l", "l-", "achiral"}
+
+
+def _stereo_variant(entry: PeptideLLMEntry) -> tuple[str | None, str | None]:
+    """Non-default stereochemistry / topology that makes a different molecule.
+
+    L-residues and linear chains are the default, so 'l' and 'linear' count as unspecified:
+    a prose row without chirality still merges with a table row the alias marked 'l', while
+    D-FF, heterochiral or cyclic peptides never collapse into the L / linear form.
+    """
+    chirality = _enum_str(entry.chirality)
+    if chirality in _DEFAULT_CHIRALITY:
+        chirality = None
+    linearity = _enum_str(entry.linear_cyclic)
+    if linearity != "cyclic":
+        linearity = None
+    return (chirality, linearity)
+
+
+def _enum_str(value: Any) -> str | None:
+    raw = value.value if hasattr(value, "value") else value
+    return (str(raw).strip().lower() or None) if raw is not None else None
 
 
 def _dedup_key(entry: PeptideLLMEntry) -> tuple:
@@ -650,7 +694,10 @@ def estimate_ph_from_solution(
     combined = " ".join(part for part in (solution, solvent) if part).strip().lower()
     if not combined:
         return None
-    if re.search(r"\bpbs\b|phosphate[- ]buffered\s+saline|\btris\b|\bhepes\b", combined):
+    if re.search(
+        r"\bpbs\b|phosphate[- ]buffered\s+saline|(?:sodium|potassium)\s+phosphate|phosphate\s+buffer|\btris\b|\bhepes\b",
+        combined,
+    ):
         return 7.4
     if re.search(r"\b(?:naoh|koh|nh4oh|ammonium\s+hydroxide)\b", combined):
         return 11.0
@@ -705,9 +752,15 @@ def sanitize_and_validate_entries(
     """Run deterministic chemistry normalization, alias resolution, validation, and dedup."""
     alias_lookup: dict[str, PeptideAlias] = {}
     if aliases:
+        seq_counts = Counter(a.sequence.strip().upper() for a in aliases)
+        for a in aliases:
+            seq_key = a.sequence.strip().upper()
+            # Several derivatives of one sequence (Ac-FF-NH2, Fmoc-FF, D-FF) must not share
+            # caps/chirality/conjugate: only a unique sequence may stand in for its alias.
+            if seq_counts[seq_key] == 1:
+                alias_lookup.setdefault(seq_key, a)
         for a in aliases:
             alias_lookup[a.label.strip().lower()] = a
-            alias_lookup[a.sequence.strip().upper()] = a
 
     paper_methods = extract_paper_detection_methods(source_text or "")
 
@@ -910,6 +963,7 @@ def sanitize_and_validate_entries(
                     n_terminal=data.get("n_terminal"),
                     c_terminal=data.get("c_terminal"),
                     linear_cyclic=lin_str,
+                    conjugate_partner=data.get("conjugate_partner"),
                 )
                 if converted is not None:
                     data["peptide_concentration"] = converted

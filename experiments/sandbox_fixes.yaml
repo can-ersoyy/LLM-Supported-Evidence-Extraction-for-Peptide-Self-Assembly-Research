@@ -1,0 +1,8 @@
+name: sandbox_fixes
+base: gemini
+hypothesis: >
+  Deterministic sandbox fixes on top of figure_curves: alias lookup by sequence only when the
+  sequence is unique (no caps/chirality copied between derivatives of one sequence), conjugate
+  partner mass in molar -> mg/ml conversion, "H-F-F" keeps histidine, sodium phosphate -> pH 7.4,
+  D/heterochiral and cyclic peptides never deduplicated into the L/linear form. LLM calls are
+  unchanged (fully cached, $0); compare with figure_curves#0.
