@@ -140,7 +140,8 @@ To use it for your own topic, change `search.queries` (NCBI syntax, e.g. `diphen
 > **Tables and figures as images need PDFs.** PMC XML (the default `fetch_fulltext.content_format: xml`) gives the
 > extraction the text and the table contents, but no figure images. With `content_format: pdf` the open-access PDF is
 > downloaded and parsed by GROBID (`docker compose up -d grobid`), and the table/figure crops are sent to the
-> table and figure agents. Without GROBID running, PDFs fall back to a simpler text-only parser.
+> table and figure agents. Without GROBID running, extraction of PDF papers fails (with a message saying so);
+> XML papers don't need GROBID.
 
 ### 2. Run a Ready-Made Extraction Experiment
 

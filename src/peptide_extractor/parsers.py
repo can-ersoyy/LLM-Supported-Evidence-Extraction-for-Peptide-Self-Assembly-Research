@@ -787,7 +787,11 @@ def _pdf_to_tei_xml_uncached(
             )
             time.sleep(retry_timeout)
 
-    raise ConnectionError("GROBID service not reachable")
+    raise ConnectionError(
+        f"GROBID service not reachable at {client.base_url}. PDF papers need GROBID: "
+        "start it with `docker compose up -d grobid` (see README, Setup), or fetch PMC XML "
+        "instead (fetch_fulltext/extraction content_format: xml)."
+    )
 
 
 def is_tei_xml(xml_content: str) -> bool:

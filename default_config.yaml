@@ -39,8 +39,9 @@ relevance:
 
 fetch_fulltext:
   content_format: "xml"    # "xml": PMC full text (text + tables, no figure images).
-                           # "pdf": open-access PDF via OpenAlex; needs GROBID (docker compose up -d grobid)
-                           #        and gives the extraction table/figure images to look at.
+                           # "pdf": open-access PDF via OpenAlex; gives the extraction table/figure images,
+                           #        but extracting PDFs needs GROBID running (docker compose up -d grobid).
+                           #        Set extraction.content_format: pdf as well to extract from the PDFs.
 
 extraction:
   # Same settings as the reference experiment experiments/presets/gemini.yaml
