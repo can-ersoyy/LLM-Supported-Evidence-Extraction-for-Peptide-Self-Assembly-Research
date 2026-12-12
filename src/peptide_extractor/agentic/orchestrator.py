@@ -38,6 +38,13 @@ _SCHEME_CAPTION_RE = re.compile(
 )
 
 
+def _record_stage_error(trace: Any, stage: str, filename: str, exc: BaseException) -> None:
+    """Log a failed (non-fatal) stage and note it in the trace."""
+    message = f"{stage}: {type(exc).__name__}: {str(exc)[:200]}"
+    trace.stage_errors.append(message)
+    logger.warning(f"[Orchestrator] Stage failed for {filename} ({message}); continuing")
+
+
 def _is_scheme_figure(caption_text: str) -> bool:
     """Return True if a figure caption looks like a chemical structure or synthesis scheme."""
     return bool(caption_text and _SCHEME_CAPTION_RE.search(caption_text))
@@ -204,15 +211,21 @@ class ExtractionOrchestrator:
                 f"(schemes={len(scheme_images)})"
             )
             scout = EntityScoutAgent(self.config)
-            registry = scout.run(
-                prose_or_raw,
-                filename=filename,
-                scheme_images=scheme_images or None,
-            )
-            trace.entity_registry = registry
-            logger.info(
-                f"[Orchestrator] Scout identified {len(registry.peptides)} peptide alias(es)."
-            )
+            try:
+                registry = scout.run(
+                    prose_or_raw,
+                    filename=filename,
+                    scheme_images=scheme_images or None,
+                )
+            except Exception as exc:
+                # Tables/figures/prose can still be read without the alias registry.
+                _record_stage_error(trace, "entity_scout", filename, exc)
+                registry = None
+            if registry is not None:
+                trace.entity_registry = registry
+                logger.info(
+                    f"[Orchestrator] Scout identified {len(registry.peptides)} peptide alias(es)."
+                )
 
         shared_defaults = (
             registry.shared_conditions
@@ -354,13 +367,26 @@ class ExtractionOrchestrator:
         all_entries.extend(visual_entries)
 
         prose_agent = ProseExtractorAgent(self.config)
-        prose_result = prose_agent.run(
-            prose_or_raw,
-            registry=registry,
-            tables_extracted_separately=bool(table_items),
-            filename=filename,
-        )
-        all_entries.extend(prose_result.entries)
+        try:
+            prose_result = prose_agent.run(
+                prose_or_raw,
+                registry=registry,
+                tables_extracted_separately=bool(table_items),
+                filename=filename,
+            )
+            all_entries.extend(prose_result.entries)
+        except Exception as exc:
+            _record_stage_error(trace, "prose", filename, exc)
+            if not visual_entries:
+                # Nothing at all was extracted: fail the paper instead of saving an
+                # empty result that looks like "no peptides in this paper".
+                raise
+
+        if trace.stage_errors:
+            logger.warning(
+                f"[Orchestrator] {filename}: continuing with partial results after "
+                f"{len(trace.stage_errors)} failed stage(s): {trace.stage_errors}"
+            )
 
         trace.initial_entry_count = len(all_entries)
 
@@ -409,14 +435,19 @@ class ExtractionOrchestrator:
             refiner_visuals = visual_items if self.config.attach_visuals_to_refiner else None
 
             for round_idx in range(self.config.max_refinement_rounds + 1):
-                feedback = reviewer.run(
-                    source_text=source_text,
-                    entries=all_entries,
-                    validation_report=val_report,
-                    registry=registry,
-                    filename=filename,
-                    visual_items=reviewer_visuals,
-                )
+                try:
+                    feedback = reviewer.run(
+                        source_text=source_text,
+                        entries=all_entries,
+                        validation_report=val_report,
+                        registry=registry,
+                        filename=filename,
+                        visual_items=reviewer_visuals,
+                    )
+                except Exception as exc:
+                    # Review is optional polish: keep the sandboxed entries.
+                    _record_stage_error(trace, f"reviewer_round_{round_idx}", filename, exc)
+                    break
                 trace.review_history.append(feedback)
                 logger.info(
                     f"[Orchestrator] Stage 4 Review (round {round_idx}): "
@@ -443,15 +474,19 @@ class ExtractionOrchestrator:
                 logger.info(
                     f"[Orchestrator] Stage 4 Refine Patch (round {round_idx + 1}) for {filename}"
                 )
-                patch_result = refiner.run(
-                    source_text=source_text,
-                    entries=all_entries,
-                    feedback=feedback,
-                    validation_report=val_report,
-                    registry=registry,
-                    filename=filename,
-                    visual_items=refiner_visuals,
-                )
+                try:
+                    patch_result = refiner.run(
+                        source_text=source_text,
+                        entries=all_entries,
+                        feedback=feedback,
+                        validation_report=val_report,
+                        registry=registry,
+                        filename=filename,
+                        visual_items=refiner_visuals,
+                    )
+                except Exception as exc:
+                    _record_stage_error(trace, f"refiner_round_{round_idx + 1}", filename, exc)
+                    break
                 trace.refinement_rounds_executed += 1
                 all_entries = apply_refiner_patch(all_entries, patch_result)
 

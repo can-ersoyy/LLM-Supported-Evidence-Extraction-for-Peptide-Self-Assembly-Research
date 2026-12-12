@@ -114,9 +114,19 @@ def retrive_ncbi_by_query(
         enabled=_is_logging_active("search", log_to_file),
     ):
         raw_records = []
+        failed_queries = []
         for query in query_list:
             logger.info(f"Query: {query}")
-            raw_records.extend(ncbi_provider.search_by_query(query, db=db))
+            try:
+                raw_records.extend(ncbi_provider.search_by_query(query, db=db))
+            except Exception as e:
+                # One failing query must not throw away the records of the others.
+                failed_queries.append(query)
+                logger.error(f"Search failed for query {query!r}: {e}")
+        if failed_queries:
+            logger.warning(
+                f"{len(failed_queries)}/{len(query_list)} search queries failed: {failed_queries}"
+            )
         ncbi_metadatas = ncbi_provider.parse_raw_search_records(raw_records)
 
         for metadata in ncbi_metadatas:
@@ -172,31 +182,74 @@ def retrieve_scopus_by_query(
             return scopus_metadatas
 
 
+def _paper_ids_with_dependents(s: Session) -> set:
+    """IDs of papers referenced by content, relevance, extraction or audit rows.
+
+    Deleting such a paper would orphan those rows (SQLite does not enforce the
+    foreign keys), so the cleanup steps never delete them.
+    """
+    from peptide_extractor.db.paper_relevance import PaperRelevance
+
+    referenced: set = set()
+    for model in (PaperContent, PaperRelevance, PeptideEntry, GoldenDisagreementAudit):
+        referenced.update(
+            pid for pid in s.exec(select(model.paper_id).distinct()) if pid is not None
+        )
+    return referenced
+
+
+def _is_protected_paper(paper: PaperMetadata, referenced_ids: set) -> bool:
+    """Golden-benchmark papers and papers with dependent rows are never deleted by cleanups."""
+    return (
+        paper.dataset_subset == DatasetSubset.GOLDEN_BENCHMARK
+        or paper.id in referenced_ids
+    )
+
+
 def deduplicate_by_doi(
     session: Optional[Session] = None, normalize: bool = True, remove_empty: bool = True
 ) -> int:
-    """Updated to remove papers with duplicate doi. Also supports normalization and removal of papers with empty doi
-    Returns deleted count
+    """Remove papers with a duplicate DOI (and, with ``remove_empty``, papers without a DOI).
+
+    Golden-benchmark papers and papers that already have content, relevance,
+    extraction or audit rows are never deleted. Within a group of duplicates the
+    protected paper (else the oldest row) is kept.
+    Returns deleted count.
     """
 
     def _deduplicate(s: Session):
-        scraped_papers = get_records(PaperMetadata, session=s)
-        seen_papers = []
-        deleted_count = 0
-        logger.info(f"Found {len(scraped_papers)} scraped papers.")
-        for paper in scraped_papers:
+        papers = sorted(get_records(PaperMetadata, session=s), key=lambda p: p.id or 0)
+        referenced_ids = _paper_ids_with_dependents(s)
+        logger.info(f"Found {len(papers)} papers.")
+
+        by_doi: Dict[str, List[PaperMetadata]] = {}
+        to_delete: List[PaperMetadata] = []
+        for paper in papers:
             if paper.doi is None:
-                if remove_empty:
-                    s.delete(paper)
-                    deleted_count += 1
+                if remove_empty and not _is_protected_paper(paper, referenced_ids):
+                    to_delete.append(paper)
                 continue
-            if paper.doi in seen_papers:
-                s.delete(paper)
-                deleted_count += 1
-            else:
-                seen_papers.append(paper.doi)
+            by_doi.setdefault(paper.doi, []).append(paper)
+
+        kept_protected_duplicates = 0
+        for group in by_doi.values():
+            if len(group) < 2:
+                continue
+            protected = [p for p in group if _is_protected_paper(p, referenced_ids)]
+            keep_ids = {p.id for p in protected} or {group[0].id}
+            if len(protected) > 1:
+                kept_protected_duplicates += len(protected) - 1
+            to_delete.extend(p for p in group if p.id not in keep_ids)
+
+        for paper in to_delete:
+            s.delete(paper)
         s.commit()
-        return deleted_count
+        if kept_protected_duplicates:
+            logger.warning(
+                f"Kept {kept_protected_duplicates} duplicate-DOI paper(s) because they are golden "
+                "or have content/relevance/extraction rows; merge them by hand if needed."
+            )
+        return len(to_delete)
 
     if session is not None:
         if normalize:
@@ -211,7 +264,9 @@ def deduplicate_by_doi(
 
 def find_abstracts_by_doi(open_alex_api_key):
     init_db()
-    non_abstract_metadas = get_paper_metadatas(abstract="")
+    non_abstract_metadas = get_paper_metadatas(abstract="") + get_paper_metadatas(
+        abstract=None
+    )
     found_abstract_count = 0
     failed_paper_ids = []
 
@@ -294,15 +349,27 @@ def find_abstracts_by_doi(open_alex_api_key):
 
 
 def remove_empty_abstract_title_papers(session: Optional[Session] = None) -> int:
-    """Returns removed count"""
+    """Delete papers whose abstract or title is empty/NULL. Returns removed count.
+
+    Golden-benchmark papers and papers with dependent rows are kept.
+    """
 
     def _remove(session: Session):
-        empty_abstract = get_paper_metadatas(abstract="", session=session)
-        empty_title = get_paper_metadatas(title="", session=session)
-        empty_papers = [paper for paper in empty_abstract + empty_title]
+        empty_papers = {
+            paper.id: paper
+            for paper in (
+                get_paper_metadatas(abstract="", session=session)
+                + get_paper_metadatas(abstract=None, session=session)
+                + get_paper_metadatas(title="", session=session)
+                + get_paper_metadatas(title=None, session=session)
+            )
+        }
+        referenced_ids = _paper_ids_with_dependents(session)
 
         deleted_count = 0
-        for paper in empty_papers:
+        for paper in empty_papers.values():
+            if _is_protected_paper(paper, referenced_ids):
+                continue
             session.delete(paper)
             deleted_count += 1
         session.commit()
@@ -853,17 +920,25 @@ def run_peptide_extraction(
         if audit_against_golden and save:
             extracted_pmids = [p.pmid for p in papers_to_extract if p.pmid]
             if extracted_pmids:
-                run_audit_adjusted_benchmark(
-                    llm_run_identifier=run_identifier,
-                    pmids=extracted_pmids,
-                    provider=audit_provider or provider,
-                    model_name=audit_model_name or model_name,
-                    content_format=resolved_format,
-                    max_retries=max_retries,
-                    retry_delay=retry_delay,
-                    log_to_file=log_to_file,
-                    session=session,
-                )
+                try:
+                    run_audit_adjusted_benchmark(
+                        llm_run_identifier=run_identifier,
+                        pmids=extracted_pmids,
+                        provider=audit_provider or provider,
+                        model_name=audit_model_name or model_name,
+                        content_format=resolved_format,
+                        max_retries=max_retries,
+                        retry_delay=retry_delay,
+                        log_to_file=log_to_file,
+                        session=session,
+                    )
+                except Exception as e:
+                    # The extracted entries are already committed; a failing audit must not hide that.
+                    session.rollback()
+                    logger.error(
+                        f"Audit after extraction failed for run {run_identifier} "
+                        f"(entries are saved; rerun the audit separately): {e}"
+                    )
 
         return failed_paper_ids, run_identifier
 

@@ -16,15 +16,59 @@ from peptide_extractor.pipeline import (
     run_visualization,
 )
 from peptide_extractor.providers import NCBIProvider, OpenAlexProvider
+from peptide_extractor.db.paper_metadata import PaperStatus
+from peptide_extractor.db.peptide_entry import ExtractionMode
 from peptide_extractor.logging_utils import step_logger
 from peptide_extractor.visualization import VisualizationOperation
 
 logger = logging.getLogger(__name__)
 
 
+KNOWN_STEPS = (
+    "search",
+    "deduplicate",
+    "find_abstracts",
+    "clean_empty",
+    "relevance",
+    "fetch",
+    "fetch_fulltext",
+    "extraction",
+    "evaluation",
+    "visualization",
+)
+
+# Columns that select papers / entries; if a step's kwargs set none of them, a safe default is used
+_PAPER_SELECTORS = ("id", "pmid", "doi", "pmcid", "status", "dataset_subset", "run_identifier", "search_query")
+_ENTRY_SELECTORS = ("id", "paper_id", "pmid", "run_identifier", "extraction_mode")
+
+
 def load_config(config_path):
     with open(config_path, "r") as f:
-        return yaml.safe_load(f)
+        cfg = yaml.safe_load(f) or {}
+    if not isinstance(cfg, dict):
+        raise click.UsageError(f"Config '{config_path}' must be a YAML mapping.")
+    steps = cfg.get("steps") or []
+    unknown = [step for step in steps if step not in KNOWN_STEPS]
+    if unknown:
+        # A typo would otherwise silently skip the step.
+        raise click.UsageError(
+            f"Unknown step(s) {unknown} in '{config_path}'. Known steps: {list(KNOWN_STEPS)}"
+        )
+    return cfg
+
+
+def _section(cfg: dict, name: str) -> dict:
+    """A step's config section; an empty YAML section (`relevance:`) loads as None."""
+    value = cfg.get(name)
+    return value if isinstance(value, dict) else {}
+
+
+def _with_default_selector(kwargs: dict, selectors: tuple, default: dict, step: str) -> dict:
+    """Restrict a step to ``default`` unless the config already selects records."""
+    if any(key in kwargs for key in selectors):
+        return kwargs
+    logger.info(f"[{step}] no record filter in config; defaulting to {default}")
+    return {**kwargs, **default}
 
 
 @click.group()
@@ -69,7 +113,7 @@ def run_pipeline(config, log_to_file):
         global_log_to_file = bool(log_to_file)
 
     def is_step_log_enabled(step_name: str) -> bool:
-        step_cfg = cfg.get(step_name, {})
+        step_cfg = _section(cfg, step_name)
         if isinstance(step_cfg, dict):
             for k in ("log_to_file", "save_logs", "file_logging"):
                 if k in step_cfg:
@@ -84,11 +128,11 @@ def run_pipeline(config, log_to_file):
     )
     open_alex_provider = OpenAlexProvider(api_key=open_alex_api_key)
 
-    steps = cfg.get("steps", [])
+    steps = cfg.get("steps") or []
     logger.info(f"Loaded config from '{config}'. Steps to execute: {steps}")
 
     if "search" in steps:
-        search_cfg = cfg.get("search", {})
+        search_cfg = _section(cfg, "search")
         run_identifier = search_cfg.get("run_identifier") or int(time.time())
         step_enabled = is_step_log_enabled("search")
         with step_logger("search", run_identifier, enabled=step_enabled):
@@ -104,7 +148,7 @@ def run_pipeline(config, log_to_file):
             )
 
     if "deduplicate" in steps:
-        dd_cfg = cfg.get("deduplicate", {})
+        dd_cfg = _section(cfg, "deduplicate")
         run_identifier = dd_cfg.get("run_identifier") or int(time.time())
         step_enabled = is_step_log_enabled("deduplicate")
         with step_logger("deduplicate", run_identifier, enabled=step_enabled):
@@ -115,7 +159,7 @@ def run_pipeline(config, log_to_file):
             logger.info(f"Removed {removed} papers with duplicate doi")
 
     if "find_abstracts" in steps:
-        fa_cfg = cfg.get("find_abstracts", {})
+        fa_cfg = _section(cfg, "find_abstracts")
         run_identifier = fa_cfg.get("run_identifier") or int(time.time())
         step_enabled = is_step_log_enabled("find_abstracts")
         with step_logger("find_abstracts", run_identifier, enabled=step_enabled):
@@ -123,7 +167,7 @@ def run_pipeline(config, log_to_file):
             find_abstracts_by_doi(open_alex_api_key)
 
     if "clean_empty" in steps:
-        ce_cfg = cfg.get("clean_empty", {})
+        ce_cfg = _section(cfg, "clean_empty")
         run_identifier = ce_cfg.get("run_identifier") or int(time.time())
         step_enabled = is_step_log_enabled("clean_empty")
         with step_logger("clean_empty", run_identifier, enabled=step_enabled):
@@ -132,7 +176,7 @@ def run_pipeline(config, log_to_file):
             logger.info(f"Removed {removed} papers with empty abstract or title")
 
     if "relevance" in steps:
-        rel_cfg = cfg.get("relevance", {})
+        rel_cfg = _section(cfg, "relevance")
         run_identifier = rel_cfg.get("run_identifier") or int(time.time())
         step_enabled = is_step_log_enabled("relevance")
         retry_opts = {
@@ -148,8 +192,15 @@ def run_pipeline(config, log_to_file):
                 batch_size=rel_cfg.get("batch_size", 50),
                 run_identifier=run_identifier,
                 log_to_file=step_enabled,
+                base_url=rel_cfg.get("base_url"),
                 **retry_opts,
-                **rel_cfg.get("kwargs", {}),
+                # Without a filter every paper (also already screened ones) would be re-screened.
+                **_with_default_selector(
+                    dict(rel_cfg.get("kwargs") or {}),
+                    _PAPER_SELECTORS,
+                    {"status": PaperStatus.NOT_PROCESSED},
+                    "relevance",
+                ),
             )
             end_time = time.time()
             logger.info(
@@ -157,13 +208,18 @@ def run_pipeline(config, log_to_file):
             )
 
     if "fetch_fulltext" in steps or "fetch" in steps:
-        ft_cfg = cfg.get("fetch") or cfg.get("fetch_fulltext", {})
+        ft_cfg = _section(cfg, "fetch") or _section(cfg, "fetch_fulltext")
         run_identifier = ft_cfg.get("run_identifier") or int(time.time())
         step_enabled = is_step_log_enabled("fetch") or is_step_log_enabled("fetch_fulltext")
         retry_opts = {
             k: ft_cfg[k] for k in ("max_retries", "retry_delay") if k in ft_cfg
         }
-        fetch_kwargs = dict(ft_cfg.get("kwargs", {}))
+        fetch_kwargs = _with_default_selector(
+            dict(ft_cfg.get("kwargs") or {}),
+            _PAPER_SELECTORS,
+            {"status": PaperStatus.USABLE},
+            "fetch",
+        )
         if "content_format" in ft_cfg:
             fetch_kwargs.setdefault("content_format", ft_cfg["content_format"])
         elif "format" in ft_cfg:
@@ -185,13 +241,18 @@ def run_pipeline(config, log_to_file):
             )
 
     if "extraction" in steps:
-        ext_cfg = cfg.get("extraction", {})
+        ext_cfg = _section(cfg, "extraction")
         run_identifier = ext_cfg.get("run_identifier") or int(time.time())
         step_enabled = is_step_log_enabled("extraction")
         retry_opts = {
             k: ext_cfg[k] for k in ("max_retries", "retry_delay") if k in ext_cfg
         }
-        ext_kwargs = dict(ext_cfg.get("kwargs", {}))
+        ext_kwargs = _with_default_selector(
+            dict(ext_cfg.get("kwargs") or {}),
+            _PAPER_SELECTORS,
+            {"status": PaperStatus.USABLE},
+            "extraction",
+        )
         for opt in (
             "content_format",
             "pass_pdf_directly",
@@ -205,9 +266,22 @@ def run_pipeline(config, log_to_file):
             "reviewer_provider",
             "reviewer_model_name",
             "max_refinement_rounds",
+            "peptideminer_protocol",
+            "hybrid_protocol",
+            "agentic_config",
         ):
             if opt in ext_cfg:
                 ext_kwargs.setdefault(opt, ext_cfg[opt])
+        if isinstance(ext_kwargs.get("agentic_config"), dict):
+            from peptide_extractor.agentic.schemas import AgenticExtractionConfig
+
+            ext_kwargs["agentic_config"] = AgenticExtractionConfig(
+                **{
+                    "provider": ext_cfg.get("provider", "google"),
+                    "model_name": ext_cfg.get("model_name", "gemini-3.5-flash-lite"),
+                    **ext_kwargs["agentic_config"],
+                }
+            )
         with step_logger("extraction", run_identifier, enabled=step_enabled):
             logger.info("Running extraction...")
             start_time = time.time()
@@ -226,7 +300,7 @@ def run_pipeline(config, log_to_file):
             )
 
     if "evaluation" in steps:
-        eval_cfg = cfg.get("evaluation", {})
+        eval_cfg = _section(cfg, "evaluation")
         run_identifier = eval_cfg.get("run_identifier") or int(time.time())
         step_enabled = is_step_log_enabled("evaluation")
         retry_opts = {
@@ -239,7 +313,13 @@ def run_pipeline(config, log_to_file):
                 run_identifier=run_identifier,
                 log_to_file=step_enabled,
                 **retry_opts,
-                **eval_cfg.get("kwargs", {}),
+                # Without a filter the golden (manual) rows would be evaluated too, one LLM call each.
+                **_with_default_selector(
+                    dict(eval_cfg.get("kwargs") or {}),
+                    _ENTRY_SELECTORS,
+                    {"extraction_mode": ExtractionMode.LLM},
+                    "evaluation",
+                ),
             )
             end_time = time.time()
             logger.info(
@@ -247,7 +327,7 @@ def run_pipeline(config, log_to_file):
             )
 
     if "visualization" in steps:
-        viz_cfg = cfg.get("visualization", {})
+        viz_cfg = _section(cfg, "visualization")
         viz_run_id = viz_cfg.get("run_identifier") or int(time.time())
         step_enabled = is_step_log_enabled("visualization")
         with step_logger("visualization", viz_run_id, enabled=step_enabled):
@@ -266,7 +346,7 @@ def run_pipeline(config, log_to_file):
                 plot_kwargs=viz_cfg.get("plot_kwargs"),
                 viz_run_identifier=viz_run_id,
                 log_to_file=step_enabled,
-                **viz_cfg.get("kwargs", {}),
+                **(viz_cfg.get("kwargs") or {}),
             )
             end_time = time.time()
             logger.info(

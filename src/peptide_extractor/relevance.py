@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 load_env()
 
 from peptide_extractor.db.paper_metadata import (
+    DatasetSubset,
     PaperMetadata,
     PaperStatus,
     get_paper_metadatas,
@@ -19,6 +20,11 @@ from peptide_extractor.db.paper_metadata import (
 )
 from peptide_extractor.db.paper_relevance import save_paper_relevance
 from peptide_extractor.utils import retry_on_external_error
+
+
+def _status_update_allowed(paper: PaperMetadata) -> bool:
+    """Golden-benchmark papers keep their curated status; screening only records a verdict."""
+    return paper.dataset_subset != DatasetSubset.GOLDEN_BENCHMARK
 
 
 SYSTEM_PROMPT_BULK = """
@@ -98,7 +104,7 @@ def screen_papers(
                 session=session,
             )
 
-            if update_status:
+            if update_status and _status_update_allowed(paper):
                 new_status = (
                     PaperStatus.USABLE
                     if relevance_result.is_relevant
@@ -142,8 +148,15 @@ def bulk_screen_papers(
     update_status: bool = True,
     max_retries: int = 0,
     retry_delay: float = 2.0,
+    base_url: Optional[str] = None,
     **kwargs: Any,
 ):
+    """Screen papers in batches of ``batch_size`` per LLM call.
+
+    ``base_url`` is only used by the Ollama provider (e.g. ``http://localhost:11435``).
+    """
+    if not batch_size or batch_size < 1:
+        batch_size = 10
 
     if classifier is None:
         classifier = LLMController(
@@ -151,8 +164,7 @@ def bulk_screen_papers(
             provider=provider,
             structured_output=BulkRelevanceResults,
             system_prompt=SYSTEM_PROMPT_BULK,
-            # base_url="https://breaking-trees-favorites-replied.trycloudflare.com",
-            base_url="http://localhost:11435",
+            base_url=base_url,
         )
 
     results: List[tuple[PaperMetadata, RelevanceResult]] = []
@@ -161,8 +173,10 @@ def bulk_screen_papers(
     papers_to_screen = get_paper_metadatas(session=session, **kwargs)
 
     for papers in range(0, len(papers_to_screen), batch_size):
+        current_batch = papers_to_screen[papers : papers + batch_size]
+        batch_by_id = {paper.id: paper for paper in current_batch}
+        returned_ids: set = set()
         try:
-            current_batch = papers_to_screen[papers : papers + batch_size]
             prepared_batch = [
                 (paper.id, paper.title, paper.abstract) for paper in current_batch
             ]
@@ -176,9 +190,18 @@ def bulk_screen_papers(
                 context=f"bulk relevance batch {current_batch[0].id}-{current_batch[-1].id}",
             )
 
-            returned_ids = set()
             for result in relevance_results.results:
                 id = result.paper_id
+                if id not in batch_by_id:
+                    # A hallucinated/mistyped ID would otherwise overwrite the verdict
+                    # and status of an unrelated paper.
+                    logger.warning(
+                        f"Bulk relevance response returned paper ID {id} that is not in the batch; ignored."
+                    )
+                    continue
+                if id in returned_ids:
+                    logger.warning(f"Bulk relevance response repeated paper ID {id}; kept the first verdict.")
+                    continue
                 returned_ids.add(id)
                 real_result = result.relevance
                 try:
@@ -198,7 +221,7 @@ def bulk_screen_papers(
                         session=session,
                     )
 
-                    if update_status:
+                    if update_status and _status_update_allowed(batch_by_id[id]):
                         new_status = (
                             PaperStatus.USABLE
                             if real_result.is_relevant
@@ -226,7 +249,7 @@ def bulk_screen_papers(
         except Exception as e:
             if session is not None:
                 session.rollback()
-            batch_ids = [paper.id for paper in current_batch]
+            batch_ids = [paper.id for paper in current_batch if paper.id not in returned_ids]
             failed_paper_ids.extend(batch_ids)
             logger.error(
                 f"Skipping papers {batch_ids} due to error: {e}"

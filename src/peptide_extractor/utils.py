@@ -82,7 +82,7 @@ def get_pmcid_from_pmid(api_key: str, pmid: str) -> str | None:
     }
 
     try:
-        response = requests.get(url, params=params)
+        response = requests.get(url, params=params, timeout=60)
         response.raise_for_status()
         data = response.json()
     except (requests.RequestException, ValueError):
@@ -111,10 +111,20 @@ def get_pmcid_from_pmid(api_key: str, pmid: str) -> str | None:
         return None
 
 
+IDCONV_URL = "https://pmc.ncbi.nlm.nih.gov/tools/idconv/api/v1/articles/"
+IDCONV_MAX_IDS = 200  # the ID Converter accepts at most 200 IDs per request
+
+
 def convert_pmc_to_pmid_batch(
-    email: str, pmc_ids: list[str], api_key: Optional[str] = None
+    email: Optional[str], pmc_ids: list[str], api_key: Optional[str] = None
 ) -> dict[str, dict]:
-    """Converts PMC IDs to PMIDs and DOIs using the NCBI ID Converter API."""
+    """Converts PMC IDs to PMIDs and DOIs using the NCBI ID Converter API.
+
+    Returns ``{pmcid: {"pmid", "doi", "pmcid"}}`` for every requested ID; IDs the
+    service does not know map to ``None`` values. Call with keyword arguments.
+    """
+    if isinstance(pmc_ids, str):
+        raise TypeError("pmc_ids must be a list of IDs, not a string")
     if not pmc_ids:
         return {}
 
@@ -122,29 +132,34 @@ def convert_pmc_to_pmid_batch(
         f"PMC{i}" if not str(i).startswith("PMC") else str(i) for i in pmc_ids
     ]  # normally should already receive formatted but just in case
 
-    url = "https://www.ncbi.nlm.nih.gov/pmc/utils/idconv/v1.0/"
-    params = {
-        "ids": ",".join(formatted_ids),
-        "format": "json",
-        "tool": "evidence_extractor",
-        "email": email,
-        "api_key": api_key,
+    results: dict[str, dict] = {
+        pid: {"pmid": None, "doi": None, "pmcid": None} for pid in formatted_ids
     }
 
-    resp = requests.get(url, params=params)
-    resp.raise_for_status()
-    data = resp.json()
+    for start in range(0, len(formatted_ids), IDCONV_MAX_IDS):
+        chunk = formatted_ids[start : start + IDCONV_MAX_IDS]
+        params = {
+            "ids": ",".join(chunk),
+            "format": "json",
+            "tool": "evidence_extractor",
+        }
+        if email:
+            params["email"] = email
+        if api_key:
+            params["api_key"] = api_key
 
-    results = {pid: {"pmid": None, "doi": None, "pmcid": None} for pid in formatted_ids}
+        resp = requests.get(IDCONV_URL, params=params, timeout=60)
+        resp.raise_for_status()
+        data = resp.json()
+        time.sleep(0.1)
 
-    for record in data.get("records", []):
-        req_id = record.get("requested-id")
-        if req_id in results:
-            results[req_id] = {
-                "pmid": str(record.get("pmid", "")),
-                "doi": str(record.get("doi", "")),
-                "pmcid": str(record.get("pmcid", "")),
-            }
+        for record in data.get("records", []):
+            req_id = record.get("requested-id")
+            if req_id in results:
+                results[req_id] = {
+                    key: (str(record[key]) if record.get(key) else None)
+                    for key in ("pmid", "doi", "pmcid")
+                }
 
     return results
 

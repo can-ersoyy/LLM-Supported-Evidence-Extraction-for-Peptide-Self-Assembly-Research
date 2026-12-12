@@ -379,6 +379,10 @@ class AgenticExtractionTrace(BaseModel):
     refinement_rounds_executed: int = 0
     validation_reports: list[DeterministicValidationReport] = Field(default_factory=list)
     review_history: list[ReviewerFeedback] = Field(default_factory=list)
+    stage_errors: list[str] = Field(
+        default_factory=list,
+        description="Non-fatal stage failures (scout, prose, reviewer, refiner); the result is partial.",
+    )
     result: PeptideExtractionResult = Field(
         default_factory=lambda: PeptideExtractionResult(entries=[])
     )

@@ -44,6 +44,7 @@ Alias resolution ("1a" → sequence) · sequence/cap splitting (`Fmoc-FF-OH` →
 | Feature | What it does |
 | :--- | :--- |
 | `max_retries` + malformed-output retry | Retries transient API errors; table/figure calls also re-sample degenerate outputs (unparseable JSON, schema failures, runaway numbers with thousands of digits) instead of silently skipping the figure (`utils.retry_on_external_error(..., retry_malformed_output=True)`). |
+| Partial results on stage failure | A failing table/figure call skips only that item. A failing scout, prose, reviewer or refiner call is logged and recorded in `AgenticExtractionTrace.stage_errors`; the paper keeps the entries of the other stages. Only if prose fails and no table/figure entries exist is the paper marked failed. |
 | `max_parallel_visual_calls` (4) | Table/figure calls of one paper run in parallel; results are merged in input order (no effect on results). |
 
 ### 0.5 Benchmark-side settings (scoring only)

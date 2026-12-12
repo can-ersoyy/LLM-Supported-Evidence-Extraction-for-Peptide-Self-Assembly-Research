@@ -276,6 +276,10 @@ def run_experiment(
             except Exception:
                 logger.exception(f"[{spec.name}] extraction failed for run {run.run_identifier}")
                 status = ExtractionRunStatus.FAILED
+            except KeyboardInterrupt:
+                # Mark the run FAILED instead of leaving it RUNNING forever, then stop.
+                _mark_run_failed(run.run_identifier, "interrupted by user")
+                raise
             finally:
                 root_logger.removeHandler(log_handler)
                 root_logger.setLevel(prev_level)
@@ -298,8 +302,17 @@ def run_experiment(
                 s.add(run)
                 s.commit()
                 if status == ExtractionRunStatus.DONE:
-                    score = score_run(s, run.run_identifier, pmids, spec.benchmark)
-                    _store_score(s, run, score, spec.benchmark)
+                    try:
+                        score = score_run(s, run.run_identifier, pmids, spec.benchmark)
+                        _store_score(s, run, score, spec.benchmark)
+                    except Exception:
+                        # The extraction is saved; don't lose the remaining repeats over scoring.
+                        s.rollback()
+                        logger.exception(
+                            f"[{spec.name}] scoring failed for run {run.run_identifier}; "
+                            f"fix and use `experiment rescore {run.run_identifier}`"
+                        )
+                    run_output_dir(run).mkdir(parents=True, exist_ok=True)
                     (run_output_dir(run) / "usage.json").write_text(json.dumps(usage, indent=2))
                     if dirty:
                         # Exact code state of a run made with uncommitted src/ changes.
@@ -309,12 +322,32 @@ def run_experiment(
                 runs.append(run)
 
             if status == ExtractionRunStatus.DONE and spec.benchmark.audit:
-                audit_run(run.run_identifier, provider=spec.benchmark.audit_provider,
-                          model_name=spec.benchmark.audit_model_name, cache_path=cache_path)
+                try:
+                    audit_run(run.run_identifier, provider=spec.benchmark.audit_provider,
+                              model_name=spec.benchmark.audit_model_name, cache_path=cache_path)
+                except Exception:
+                    logger.exception(
+                        f"[{spec.name}] audit failed for run {run.run_identifier}; "
+                        f"rerun with `experiment audit {run.run_identifier}`"
+                    )
     finally:
         if cache is not None:
             cache.close()
     return runs
+
+
+def _mark_run_failed(run_identifier: int, note: str) -> None:
+    try:
+        with get_session_context() as s:
+            run = s.get(ExtractionRun, run_identifier)
+            if run is not None and run.status == ExtractionRunStatus.RUNNING:
+                run.status = ExtractionRunStatus.FAILED
+                run.finished_at = get_utc_now()
+                run.notes = f"{run.notes or ''} [{note}]".strip()
+                s.add(run)
+                s.commit()
+    except Exception:
+        logger.exception(f"Could not mark run {run_identifier} as failed")
 
 
 def _settings_for(run: ExtractionRun) -> BenchmarkSettings:

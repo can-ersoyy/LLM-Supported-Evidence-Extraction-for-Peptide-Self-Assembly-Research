@@ -10,6 +10,7 @@ from typing import List, Optional, Sequence, Tuple
 
 import requests
 import json
+import os
 import time
 
 from peptide_extractor.azure_storage import upload_xml, upload_pdf
@@ -17,6 +18,21 @@ from peptide_extractor.db.paper_content import PaperContent
 from peptide_extractor.db.paper_metadata import PaperMetadata, PaperStatus
 
 import xml.etree.ElementTree as ET
+
+# Seconds before an HTTP request is abandoned; without it a stalled server hangs the pipeline.
+REQUEST_TIMEOUT = 60
+
+
+def _blob_identifier(paper: PaperMetadata) -> str:
+    """Blob file name for a paper: DOI, else PMCID, else row id.
+
+    Never ``None``: a missing DOI used to crash the upload (or, with a literal
+    ``None`` name, make papers overwrite each other's blob).
+    """
+    pmcid = str(paper.pmcid).strip() if paper.pmcid else ""
+    if pmcid and not pmcid.upper().startswith("PMC"):
+        pmcid = f"PMC{pmcid}"
+    return doi_to_filename(paper.doi) or pmcid or f"paper_{paper.id}"
 
 
 class BaseProvider(ABC):
@@ -80,7 +96,7 @@ class NCBIProvider(BaseProvider):
 
         # initial request to retrieve query match count
         try:
-            response = requests.get(f"{self.BASE_URL}esearch.fcgi", params=params)
+            response = requests.get(f"{self.BASE_URL}esearch.fcgi", params=params, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
         except Exception as e:
             logger.info(f"Error: {e}")
@@ -104,7 +120,7 @@ class NCBIProvider(BaseProvider):
 
                 try:
                     response = requests.get(
-                        f"{self.BASE_URL}esearch.fcgi", params=params
+                        f"{self.BASE_URL}esearch.fcgi", params=params, timeout=REQUEST_TIMEOUT
                     )
                     response.raise_for_status()
                     # logger.info(f"Response for batch {index_counter} retreived: {response.content}")
@@ -124,14 +140,17 @@ class NCBIProvider(BaseProvider):
                         f"PMC{i}" if not str(i).startswith("PMC") else str(i)
                         for i in id_list
                     ]
+                    # since db is pmc, returned ids are pmc and need to be turned into pmid before using pubmed efetch
                     id_map = convert_pmc_to_pmid_batch(
-                        formatted_pmcids, self.api_key
-                    )  # since db is pmc, returned ids are pmc and need to be turned into pmid before using pubmed esearch
+                        email=os.getenv("NCBI_EMAIL"),
+                        pmc_ids=formatted_pmcids,
+                        api_key=self.api_key,
+                    )
 
                     pmid_list = [
                         id_map[pid]["pmid"]
                         for pid in formatted_pmcids
-                        if id_map[pid]["pmid"]
+                        if id_map.get(pid, {}).get("pmid")
                     ]
 
                     if not pmid_list:
@@ -148,7 +167,7 @@ class NCBIProvider(BaseProvider):
 
                 try:
                     fetch_res = requests.get(
-                        f"{self.BASE_URL}efetch.fcgi", params=params
+                        f"{self.BASE_URL}efetch.fcgi", params=params, timeout=REQUEST_TIMEOUT
                     )
                     fetch_res.raise_for_status()
                 except Exception as e:
@@ -197,7 +216,7 @@ class NCBIProvider(BaseProvider):
                 "id": ",".join(cleaned_batch),
             }
 
-            fetch_res = requests.get(f"{self.BASE_URL}efetch.fcgi", params=params)
+            fetch_res = requests.get(f"{self.BASE_URL}efetch.fcgi", params=params, timeout=REQUEST_TIMEOUT)
             fetch_res.raise_for_status()
             time.sleep(0.2)
 
@@ -223,9 +242,10 @@ class NCBIProvider(BaseProvider):
         # 1. Title
         title_node = elem.find(".//MedlineCitation/Article/ArticleTitle")
         if title_node is None:
-            title_node = elem.find(".//ArticleTitle") or elem.find(
-                ".//title-group/article-title"
-            )
+            # Explicit None checks: an Element without children is falsy, so `a or b` drops a found title.
+            title_node = elem.find(".//ArticleTitle")
+            if title_node is None:
+                title_node = elem.find(".//title-group/article-title")
         title = "".join(title_node.itertext()).strip() if title_node is not None else ""
         title = " ".join(title.split())
 
@@ -387,14 +407,9 @@ class NCBIProvider(BaseProvider):
                 continue
 
             pdf_bytes, pdf_url = downloaded
-            file_id = (
-                doi_to_filename(paper_metadata.doi)
-                or pmcid
-                or f"paper_{paper_metadata.id}"
-            )
             blob_url = upload_pdf(
                 pdf_content=pdf_bytes,
-                doi=file_id,
+                doi=_blob_identifier(paper_metadata),
             )
             paper_content = PaperContent(
                 paper_id=paper_metadata.id,
@@ -449,7 +464,7 @@ class NCBIProvider(BaseProvider):
                 "id": ",".join(valid_pmcids),
             }
 
-            response = requests.get(f"{self.BASE_URL}efetch.fcgi", params=params)
+            response = requests.get(f"{self.BASE_URL}efetch.fcgi", params=params, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
             time.sleep(0.2)
 
@@ -479,11 +494,10 @@ class NCBIProvider(BaseProvider):
                         None,
                     )
                     if paper_metadata:
-                        clean_doi = doi_to_filename(paper_metadata.doi)
                         xml_str = ET.tostring(article_elem, encoding="unicode")
                         blob_url = upload_xml(
                             xml_content=xml_str,
-                            doi=clean_doi,
+                            doi=_blob_identifier(paper_metadata),
                             format="xml",
                         )
                         paper_content = PaperContent(
@@ -521,7 +535,7 @@ class ScopusProvider(BaseProvider):
             "count": self.batch_size,
         }
 
-        response = requests.get(self.BASE_URL, params=params)
+        response = requests.get(self.BASE_URL, params=params, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
         time.sleep(0.2)
 
@@ -533,7 +547,7 @@ class ScopusProvider(BaseProvider):
                 f"receving the {page_number}th to {page_number + self.batch_size} results"
             )
             params["start"] = page_number
-            response = requests.get(self.BASE_URL, params=params)
+            response = requests.get(self.BASE_URL, params=params, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
             time.sleep(0.2)
             data = response.json()
@@ -594,7 +608,7 @@ class SemanticScholarProvider:
         BASE_URL = "https://api.semanticscholar.org/graph/v1/paper/DOI:"
 
         url = f"{BASE_URL}{doi}?fields=abstract"
-        response = requests.get(url)
+        response = requests.get(url, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
 
         data = response.json()
@@ -630,7 +644,7 @@ class OpenAlexProvider:
         url = f"{self.BASE_URL}https://doi.org/{doi}?select=abstract_inverted_index"
 
         params = {"api_key": self.api_key}
-        response = requests.get(url, params)
+        response = requests.get(url, params, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
         data = response.json()
         abstract_list = data.get("abstract_inverted_index", {})
@@ -640,7 +654,10 @@ class OpenAlexProvider:
 
     def fetch(
         self, paper_metadata: PaperMetadata, download_pdf: bool = True
-    ) -> PaperContent:
+    ) -> Optional[PaperContent]:
+        if not paper_metadata.doi:
+            logger.info(f"OpenAlex fetch skipped for paper {paper_metadata.id}: no DOI")
+            return None
 
         url = f"{self.BASE_URL}https://doi.org/{paper_metadata.doi}"
 
@@ -648,34 +665,42 @@ class OpenAlexProvider:
 
         data = None
         try:
-            response = requests.get(url, params)
+            response = requests.get(url, params, timeout=REQUEST_TIMEOUT)
             response.raise_for_status()
             data = response.json()
         except Exception as e:
             logger.info(f"Failed to retrieve paper {paper_metadata.doi}: {e}")
             return None
 
-        primary_location = data.get("primary_location", {})
-        pdf_url = primary_location.get("pdf_url", None)
+        # OpenAlex returns `"primary_location": null` for some works.
+        primary_location = (data or {}).get("primary_location") or {}
+        pdf_url = primary_location.get("pdf_url")
 
-        if pdf_url is None:
-            return
+        if not pdf_url:
+            return None
 
         if download_pdf:
             pdf_content = None
             try:
-                response = requests.get(pdf_url)
+                response = requests.get(pdf_url, timeout=REQUEST_TIMEOUT)
                 response.raise_for_status()
                 pdf_content = response.content
             except Exception as e:
                 logger.info(f"Failed to retrieve pdf {pdf_url}: {e}")
                 return None
 
-            clean_doi = doi_to_filename(paper_metadata.doi)
+            # Publishers often answer a pdf_url with an HTML landing page or captcha;
+            # storing that as a PDF breaks GROBID parsing later in extraction.
+            if not pdf_content or not pdf_content.lstrip().startswith(b"%PDF"):
+                logger.info(
+                    f"OpenAlex pdf_url for {paper_metadata.doi} did not return a PDF "
+                    f"(content-type {response.headers.get('Content-Type')!r}); skipping"
+                )
+                return None
 
             blob_url = upload_pdf(
                 pdf_content=pdf_content,
-                doi=clean_doi,
+                doi=_blob_identifier(paper_metadata),
             )
             paper_content = PaperContent(
                 pdf_url=pdf_url,
@@ -715,7 +740,7 @@ class EuropePMCProvider(BaseProvider):
 
             while cursor:
                 params["cursorMark"] = cursor
-                response = requests.get(f"{self.BASE_URL}search", params=params)
+                response = requests.get(f"{self.BASE_URL}search", params=params, timeout=REQUEST_TIMEOUT)
                 response.raise_for_status()
                 time.sleep(0.2)
 
