@@ -30,6 +30,7 @@ from matplotlib.figure import Figure
 from matplotlib.patches import Patch
 from sqlmodel import Session, SQLModel
 
+from peptide_extractor.golden_benchmark import restrict_manual_to_llm_pmids
 from peptide_extractor.db.database import _resolve_model, get_records
 from peptide_extractor.db.extraction_evaluation import ExtractionEvaluation
 from peptide_extractor.db.paper_metadata import PaperMetadata
@@ -642,6 +643,7 @@ def _build_peptideminer_reports_from_df(
     )
 
     manual, llm_by_run = _extract_manual_and_llm_runs(df)
+    all_manual = manual  # every manual row in df; each run is scored on its own papers
     manual_pmids = {e.pmid for e in manual if e.pmid}
 
     reports: Dict[str, Any] = {}
@@ -656,6 +658,8 @@ def _build_peptideminer_reports_from_df(
 
     labels_map = run_labels or {}
     for run_id, run_entries in llm_by_run.items():
+        # No explicit test set in a plot: score each run on the papers it covered.
+        manual = restrict_manual_to_llm_pmids(all_manual, run_entries)
         run_audits: List[Any] = []
         if apply_audit_adjustments:
             run_audits = _resolve_run_audits(
@@ -1289,6 +1293,7 @@ def plot_golden_benchmark_summary(
 
     if overlay_audit_adjustments and reports is None:
         manual, llm_by_run = _extract_manual_and_llm_runs(df)
+        all_manual = manual  # every manual row in df; each run is scored on its own papers
         if not llm_by_run:
             raise ValueError("No LLM extraction runs found in DataFrame to plot.")
         manual_pmids = {e.pmid for e in manual if e.pmid}
@@ -1297,6 +1302,8 @@ def plot_golden_benchmark_summary(
         raw_reports: Dict[str, Any] = {}
         adj_reports: Dict[str, Any] = {}
         for run_id, run_entries in llm_by_run.items():
+            # No explicit test set in a plot: score each run on the papers it covered.
+            manual = restrict_manual_to_llm_pmids(all_manual, run_entries)
             label = _format_llm_run_label(run_id, run_entries, labels_map, adjusted=False)
             raw_reports[label] = compare_runs(manual, run_entries)
             run_audits = _resolve_run_audits(
@@ -1393,6 +1400,7 @@ def plot_golden_benchmark_summary(
         resolved_reports = reports
     else:
         manual, llm_by_run = _extract_manual_and_llm_runs(df)
+        all_manual = manual  # every manual row in df; each run is scored on its own papers
         if not llm_by_run:
             raise ValueError("No LLM extraction runs found in DataFrame to plot.")
 
@@ -1400,6 +1408,8 @@ def plot_golden_benchmark_summary(
         labels_map = run_labels or {}
         resolved_reports = {}
         for run_id, run_entries in llm_by_run.items():
+            # No explicit test set in a plot: score each run on the papers it covered.
+            manual = restrict_manual_to_llm_pmids(all_manual, run_entries)
             run_audits: List[Any] = []
             if apply_audit_adjustments:
                 run_audits = _resolve_run_audits(
@@ -1534,6 +1544,7 @@ def plot_per_paper_benchmark_breakdown(
     metric_label, metric_attr = _PER_PAPER_METRIC_SPEC[metric]
 
     manual, llm_by_run = _extract_manual_and_llm_runs(df)
+    all_manual = manual  # every manual row in df; each run is scored on its own papers
     if not manual:
         raise ValueError("No manual ground-truth rows found in DataFrame.")
     if not llm_by_run:
@@ -1546,6 +1557,8 @@ def plot_per_paper_benchmark_breakdown(
     summary_rows_by_model: Dict[str, Tuple[float, float, float]] = {}
 
     for run_id, run_entries in llm_by_run.items():
+        # No explicit test set in a plot: score each run on the papers it covered.
+        manual = restrict_manual_to_llm_pmids(all_manual, run_entries)
         run_audits: List[Any] = []
         if apply_audit_adjustments:
             run_audits = _resolve_run_audits(
@@ -1632,7 +1645,7 @@ def plot_per_paper_benchmark_breakdown(
 
     # Canonical manual row counts per PMID (from raw manual entries)
     manual_counts: Dict[str, int] = {}
-    for e in manual:
+    for e in all_manual:
         if e.pmid:
             manual_counts[e.pmid] = manual_counts.get(e.pmid, 0) + 1
 
@@ -1782,13 +1795,14 @@ def plot_per_paper_categorical_grid(
         )
 
     manual, llm_by_run = _extract_manual_and_llm_runs(df)
+    all_manual = manual  # every manual row in df; each run is scored on its own papers
     if not manual:
         raise ValueError("No manual ground-truth rows found in DataFrame.")
     if not llm_by_run:
         raise ValueError("No LLM extraction runs found in DataFrame to plot.")
 
     manual_counts: Dict[str, int] = {}
-    for e in manual:
+    for e in all_manual:
         if e.pmid:
             manual_counts[e.pmid] = manual_counts.get(e.pmid, 0) + 1
     manual_pmids = set(manual_counts.keys())
@@ -1807,6 +1821,8 @@ def plot_per_paper_categorical_grid(
     micro_acc: Dict[str, Dict[str, float]] = {}
 
     for run_id, run_entries in llm_by_run.items():
+        # No explicit test set in a plot: score each run on the papers it covered.
+        manual = restrict_manual_to_llm_pmids(all_manual, run_entries)
         run_audits: List[Any] = []
         if apply_audit_adjustments:
             run_audits = _resolve_run_audits(
@@ -2022,13 +2038,14 @@ def plot_per_paper_recall_grid(
     )
 
     manual, llm_by_run = _extract_manual_and_llm_runs(df)
+    all_manual = manual  # every manual row in df; each run is scored on its own papers
     if not manual:
         raise ValueError("No manual ground-truth rows found in DataFrame.")
     if not llm_by_run:
         raise ValueError("No LLM extraction runs found in DataFrame to plot.")
 
     manual_counts: Dict[str, int] = {}
-    for e in manual:
+    for e in all_manual:
         if e.pmid:
             manual_counts[e.pmid] = manual_counts.get(e.pmid, 0) + 1
     pmids_sorted = sorted(manual_counts.keys(), key=lambda p: (-manual_counts[p], p))
@@ -2047,6 +2064,8 @@ def plot_per_paper_recall_grid(
     overall_reports: Dict[str, Any] = {}
 
     for run_id, run_entries in llm_by_run.items():
+        # No explicit test set in a plot: score each run on the papers it covered.
+        manual = restrict_manual_to_llm_pmids(all_manual, run_entries)
         run_audits: List[Any] = []
         if apply_audit_adjustments:
             run_audits = _resolve_run_audits(
@@ -2208,13 +2227,14 @@ def plot_per_paper_numerical_mae_grid(
     num_fields = [label for label, _ in PEPTIDEMINER_NUMERICAL_FIELDS]
 
     manual, llm_by_run = _extract_manual_and_llm_runs(df)
+    all_manual = manual  # every manual row in df; each run is scored on its own papers
     if not manual:
         raise ValueError("No manual ground-truth rows found in DataFrame.")
     if not llm_by_run:
         raise ValueError("No LLM extraction runs found in DataFrame to plot.")
 
     manual_counts: Dict[str, int] = {}
-    for e in manual:
+    for e in all_manual:
         if e.pmid:
             manual_counts[e.pmid] = manual_counts.get(e.pmid, 0) + 1
     manual_pmids = set(manual_counts.keys())
@@ -2232,6 +2252,8 @@ def plot_per_paper_numerical_mae_grid(
     micro_mae: Dict[str, Dict[str, Optional[float]]] = {}
 
     for run_id, run_entries in llm_by_run.items():
+        # No explicit test set in a plot: score each run on the papers it covered.
+        manual = restrict_manual_to_llm_pmids(all_manual, run_entries)
         run_audits: List[Any] = []
         if apply_audit_adjustments:
             run_audits = _resolve_run_audits(

@@ -433,9 +433,9 @@ class GoldenBenchmarkReport:
     llm_pmids: int
     covered_pmids: int
     manual_rows_total: int
-    manual_rows_on_covered_pmids: int
-    manual_assembling_rows_on_covered_pmids: int
-    manual_none_rows_on_covered_pmids: int
+    manual_rows_scored: int
+    manual_assembling_rows_scored: int
+    manual_none_rows_scored: int
     llm_rows_total: int
     llm_none_rows: int
     manual_unique_sequences: int
@@ -457,21 +457,22 @@ class GoldenBenchmarkReport:
     def format_report(self) -> str:
         """Return a human-readable scorecard of sequence, condition, and field metrics."""
         lines = [
-            f"PMIDs covered: {self.covered_pmids}/{self.manual_pmids}",
+            f"PMIDs scored: {self.manual_pmids} (with LLM output: {self.covered_pmids}; "
+            f"papers without output count as fully missed)",
             (
                 f"Sequences: Manual={self.manual_unique_sequences}, LLM={self.llm_unique_sequences}, "
                 f"Overlap={self.sequence_overlap} | R={self.sequence_recall:.1%}, "
                 f"P={self.sequence_precision:.1%}, F1={self.sequence_f1:.1%}"
             ),
             (
-                f"Condition rows: Manual={self.manual_rows_on_covered_pmids} "
-                f"(assembling={self.manual_assembling_rows_on_covered_pmids}, none={self.manual_none_rows_on_covered_pmids}) | "
+                f"Condition rows: Manual={self.manual_rows_scored} "
+                f"(assembling={self.manual_assembling_rows_scored}, none={self.manual_none_rows_scored}) | "
                 f"LLM={self.llm_rows_total} (none={self.llm_none_rows})"
             ),
             (
                 f"Matched pairs: {self.matched_condition_pairs} | "
-                f"Assembling R={self.assembling_condition_recall:.1%} ({self.matched_assembling_pairs}/{self.manual_assembling_rows_on_covered_pmids}), "
-                f"None R={self.none_condition_recall:.1%} ({self.matched_none_pairs}/{self.manual_none_rows_on_covered_pmids}), "
+                f"Assembling R={self.assembling_condition_recall:.1%} ({self.matched_assembling_pairs}/{self.manual_assembling_rows_scored}), "
+                f"None R={self.none_condition_recall:.1%} ({self.matched_none_pairs}/{self.manual_none_rows_scored}), "
                 f"Condition P={self.condition_precision:.1%}"
             ),
             "",
@@ -792,11 +793,25 @@ class GoldenMatchResult:
     """Row-level outcome of the strict 1-to-1 matching used by :func:`compare_runs`."""
 
     llm_entries: list[PeptideEntry]  # after assumptions / synthetic expansion
-    covered_pmids: set[str]
-    manual_covered: list[PeptideEntry]
+    scored_pmids: set[str]  # every PMID with manual rows: the test set
+    covered_pmids: set[str]  # scored PMIDs the LLM produced at least one row for
+    manual_covered: list[PeptideEntry]  # manual rows of all scored PMIDs
     pairs: list[tuple[PeptideEntry, PeptideEntry]]
     unmatched_manual: list[PeptideEntry]
     unmatched_llm: list[PeptideEntry]
+
+
+def restrict_manual_to_llm_pmids(
+    manual_entries: Sequence[PeptideEntry], llm_entries: Sequence[PeptideEntry]
+) -> list[PeptideEntry]:
+    """Manual rows of the PMIDs the LLM run produced output for.
+
+    Only for comparisons without an explicit test set (``pmids=None``), where scoring
+    every golden paper would be wrong. With a PMID list, papers without output must
+    stay in and count as missed.
+    """
+    llm_pmids = {e.pmid for e in llm_entries}
+    return [e for e in manual_entries if e.pmid in llm_pmids]
 
 
 def match_golden_rows(
@@ -808,7 +823,13 @@ def match_golden_rows(
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> GoldenMatchResult:
-    """Preprocess LLM entries and greedily pair them 1-to-1 with manual rows per (pmid, sequence)."""
+    """Preprocess LLM entries and greedily pair them 1-to-1 with manual rows per (pmid, sequence).
+
+    Every PMID in ``manual_entries`` is scored: a paper the LLM returned nothing for
+    (failed or empty extraction) counts all its manual rows as missed. Restrict
+    ``manual_entries`` to the test set first (see :func:`restrict_manual_to_llm_pmids`
+    when no explicit PMID list exists). LLM rows on PMIDs without manual rows are ignored.
+    """
     if synthetic_sampling:
         processed = expand_entries_peptideminer_synthetic(llm_entries, config=synthetic_config)
     elif apply_assumptions:
@@ -816,15 +837,16 @@ def match_golden_rows(
     else:
         processed = list(llm_entries)
 
-    covered_pmids = {e.pmid for e in manual_entries} & {e.pmid for e in processed}
-    manual_covered = [e for e in manual_entries if e.pmid in covered_pmids]
+    scored_pmids = {e.pmid for e in manual_entries}
+    covered_pmids = scored_pmids & {e.pmid for e in processed}
+    manual_covered = list(manual_entries)
 
     m_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
     for e in manual_covered:
         m_by_ps[(e.pmid, e.sequence.upper())].append(e)
     l_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
     for e in processed:
-        if e.pmid in covered_pmids:
+        if e.pmid in scored_pmids:
             l_by_ps[(e.pmid, e.sequence.upper())].append(e)
 
     pairs: list[tuple[PeptideEntry, PeptideEntry]] = []
@@ -841,6 +863,7 @@ def match_golden_rows(
 
     return GoldenMatchResult(
         llm_entries=list(processed),
+        scored_pmids=scored_pmids,
         covered_pmids=covered_pmids,
         manual_covered=manual_covered,
         pairs=pairs,
@@ -881,7 +904,7 @@ def compare_runs(
 
     m_seqs = {(e.pmid, e.sequence.upper()) for e in manual_covered}
     l_seqs = {
-        (e.pmid, e.sequence.upper()) for e in llm_entries if e.pmid in covered_pmids
+        (e.pmid, e.sequence.upper()) for e in llm_entries if e.pmid in match.scored_pmids
     }
     seq_overlap = len(m_seqs & l_seqs)
 
@@ -940,9 +963,9 @@ def compare_runs(
         llm_pmids=len(llm_pmids),
         covered_pmids=len(covered_pmids),
         manual_rows_total=len(manual_entries),
-        manual_rows_on_covered_pmids=len(manual_covered),
-        manual_assembling_rows_on_covered_pmids=manual_assembling_covered,
-        manual_none_rows_on_covered_pmids=manual_none_covered,
+        manual_rows_scored=len(manual_covered),
+        manual_assembling_rows_scored=manual_assembling_covered,
+        manual_none_rows_scored=manual_none_covered,
         llm_rows_total=len(llm_entries),
         llm_none_rows=llm_none_rows,
         manual_unique_sequences=len(m_seqs),
@@ -999,6 +1022,8 @@ def benchmark_run_against_golden(
             l_stmt = l_stmt.where(PeptideEntry.pmid.in_(pmid_list))  # type: ignore[union-attr]
         manual = s.exec(m_stmt).all()
         llm = s.exec(l_stmt).all()
+        if pmids is None:
+            manual = restrict_manual_to_llm_pmids(manual, llm)
         return compare_runs(
             manual,
             llm,
@@ -1416,6 +1441,8 @@ def diagnose_run_per_pmid(
             l_stmt = l_stmt.where(PeptideEntry.pmid.in_(pmid_list))  # type: ignore[union-attr]
         manual = s.exec(m_stmt).all()
         llm = s.exec(l_stmt).all()
+        if pmids is None:
+            manual = restrict_manual_to_llm_pmids(manual, llm)
 
         pm_manual: Optional[Sequence[PeptideEntry]] = None
         pm_llm: Optional[Sequence[PeptideEntry]] = None
@@ -1713,7 +1740,7 @@ class PeptideMinerBenchmarkReport:
     manual_pmids: int
     llm_pmids: int
     covered_pmids: int
-    manual_rows_on_covered_pmids: int
+    manual_rows_scored: int
     llm_rows_evaluated: int
     categorical_stats: dict[str, PeptideMinerCategoricalStats] = field(
         default_factory=dict
@@ -1737,7 +1764,7 @@ class PeptideMinerBenchmarkReport:
         lines = [
             f"PMIDs covered: {self.covered_pmids}/{self.manual_pmids} "
             f"(LLM PMIDs: {self.llm_pmids})",
-            f"Entries: Manual (covered PMIDs)={self.manual_rows_on_covered_pmids} | "
+            f"Entries: Manual (covered PMIDs)={self.manual_rows_scored} | "
             f"LLM evaluated={self.llm_rows_evaluated}",
             f"Avg Categorical Accuracy: Exact={self.average_categorical_exact_accuracy:.1%}, "
             f"Normalized={self.average_categorical_normalized_accuracy:.1%}",
@@ -1887,7 +1914,7 @@ def compare_runs_peptideminer(
         manual_pmids=len(manual_pmids),
         llm_pmids=len(llm_pmids),
         covered_pmids=len(covered_pmids),
-        manual_rows_on_covered_pmids=manual_rows_covered,
+        manual_rows_scored=manual_rows_covered,
         llm_rows_evaluated=llm_rows_evaluated,
         categorical_stats=cat_stats,
         numerical_stats=num_stats,
@@ -1922,6 +1949,8 @@ def benchmark_run_peptideminer(
             l_stmt = l_stmt.where(PeptideEntry.pmid.in_(pmid_list))  # type: ignore[union-attr]
         manual = s.exec(m_stmt).all()
         llm = s.exec(l_stmt).all()
+        if pmids is None:
+            manual = restrict_manual_to_llm_pmids(manual, llm)
         return compare_runs_peptideminer(
             manual,
             llm,
@@ -2076,6 +2105,8 @@ def benchmark_run_peptideminer_vs_paper(
 
         manual = s.exec(m_stmt).all()
         llm = s.exec(l_stmt).all()
+        if pmids is None:
+            manual = restrict_manual_to_llm_pmids(manual, llm)
 
         reports: dict[str, PeptideMinerBenchmarkReport] = {}
         for base_name, base_entries in load_peptideminer_paper_baselines().items():
@@ -2163,7 +2194,7 @@ class AuditAdjustedBenchmarkReport:
             f"{'Metric':<28} {'Raw':>14} {'Audit-Adj':>14} {'Delta':>10}",
             "-" * 68,
             f"{'PMIDs covered':<28} {f'{r_g.covered_pmids}/{r_g.manual_pmids}':>14} {f'{a_g.covered_pmids}/{a_g.manual_pmids}':>14} {'-':>10}",
-            f"{'Manual rows (covered)':<28} {r_g.manual_rows_on_covered_pmids:>14} {a_g.manual_rows_on_covered_pmids:>14} {a_g.manual_rows_on_covered_pmids - r_g.manual_rows_on_covered_pmids:>+10d}",
+            f"{'Manual rows (covered)':<28} {r_g.manual_rows_scored:>14} {a_g.manual_rows_scored:>14} {a_g.manual_rows_scored - r_g.manual_rows_scored:>+10d}",
             f"{'LLM rows total':<28} {r_g.llm_rows_total:>14} {a_g.llm_rows_total:>14} {a_g.llm_rows_total - r_g.llm_rows_total:>+10d}",
             f"{'Sequence Recall':<28} {r_g.sequence_recall:>13.1%} {a_g.sequence_recall:>13.1%} {(a_g.sequence_recall - r_g.sequence_recall) * 100:>+9.1f}%",
             f"{'Sequence Precision':<28} {r_g.sequence_precision:>13.1%} {a_g.sequence_precision:>13.1%} {(a_g.sequence_precision - r_g.sequence_precision) * 100:>+9.1f}%",
@@ -2447,7 +2478,8 @@ def apply_audit_adjustments_to_entries(
     adj_manual = [e for e in adj_manual_all if id(e) not in excluded_manual_obj_ids]
 
     # Match after field fixes & manual exclusions so newly-matched LLM entries are never dropped
-    covered_pmids = {e.pmid for e in adj_manual} & {e.pmid for e in adj_llm_all}
+    # Same scope as match_golden_rows: every PMID that still has manual rows is scored.
+    covered_pmids = {e.pmid for e in adj_manual}
     m_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
     for e in adj_manual:
         if e.pmid in covered_pmids:
@@ -2636,6 +2668,8 @@ def benchmark_run_with_audit(
 
         manual = s.exec(m_stmt).all()
         llm = s.exec(l_stmt).all()
+        if pmids is None:
+            manual = restrict_manual_to_llm_pmids(manual, llm)
 
         resolved_audit_id = audit_run_identifier
         if resolved_audit_id is None:

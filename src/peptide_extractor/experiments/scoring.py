@@ -29,6 +29,7 @@ from peptide_extractor.golden_benchmark import (
     compute_audit_adjusted_benchmark,
     condition_similarity,
     match_golden_rows,
+    restrict_manual_to_llm_pmids,
 )
 
 SOURCES = ("prose", "table", "figure")
@@ -102,7 +103,12 @@ def load_entries(
     if pmids is not None:
         m_stmt = m_stmt.where(PeptideEntry.pmid.in_(list(pmids)))  # type: ignore[union-attr]
         l_stmt = l_stmt.where(PeptideEntry.pmid.in_(list(pmids)))  # type: ignore[union-attr]
-    return list(session.exec(m_stmt).all()), list(session.exec(l_stmt).all())
+    manual = list(session.exec(m_stmt).all())
+    llm = list(session.exec(l_stmt).all())
+    if pmids is None:
+        # No test set given: score the papers the run produced output for.
+        manual = restrict_manual_to_llm_pmids(manual, llm)
+    return manual, llm
 
 
 def _f1(p: float, r: float) -> float:
@@ -111,13 +117,14 @@ def _f1(p: float, r: float) -> float:
 
 def _golden_metrics(rep: GoldenBenchmarkReport, prefix: str = "") -> dict[str, Any]:
     cond_recall = (
-        rep.matched_condition_pairs / rep.manual_rows_on_covered_pmids
-        if rep.manual_rows_on_covered_pmids
+        rep.matched_condition_pairs / rep.manual_rows_scored
+        if rep.manual_rows_scored
         else 0.0
     )
     return {
-        f"{prefix}covered_pmids": rep.covered_pmids,
-        f"{prefix}manual_rows": rep.manual_rows_on_covered_pmids,
+        f"{prefix}scored_pmids": rep.manual_pmids,
+        f"{prefix}covered_pmids": rep.covered_pmids,  # scored PMIDs with any LLM output
+        f"{prefix}manual_rows": rep.manual_rows_scored,
         f"{prefix}llm_rows": rep.llm_rows_total,
         f"{prefix}matched_rows": rep.matched_condition_pairs,
         f"{prefix}sequence_recall": rep.sequence_recall,
@@ -181,7 +188,7 @@ def score_entries(
     for l in match.unmatched_llm:
         rows.append(_row(None, l, llm_source[id(l)], None))
 
-    covered_llm = [e for e in match.llm_entries if e.pmid in match.covered_pmids]
+    covered_llm = [e for e in match.llm_entries if e.pmid in match.scored_pmids]
     llm_by_source = {s: 0 for s in SOURCES + ("unknown",)}
     for e in covered_llm:
         llm_by_source[llm_source[id(e)]] += 1

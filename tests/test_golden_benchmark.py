@@ -112,7 +112,7 @@ def test_compare_runs_condition_alignment():
     assert report.field_stats["solution"].normalized_match == 1
     assert report.field_stats["volume_ratio"].normalized_match == 1
     assert report.field_stats["detection_method"].normalized_match == 1
-    assert "PMIDs covered: 1/1" in report.format_report()
+    assert "PMIDs scored: 1 (with LLM output: 1" in report.format_report()
 
 
 def test_none_and_assembling_entries_cannot_match():
@@ -266,7 +266,7 @@ def test_compare_runs_peptideminer_protocol():
 
     report = compare_runs_peptideminer(manual, llm, apply_assumptions=False)
     assert report.covered_pmids == 1
-    assert report.manual_rows_on_covered_pmids == 3
+    assert report.manual_rows_scored == 3
     assert report.llm_rows_evaluated == 2
 
     # Categorical: sequence 2/2, phase 1/2, n_terminal norm 2/2, c_terminal norm 2/2,
@@ -716,3 +716,27 @@ def test_synthetic_sampling_config_disable_flags():
     assert expanded[0].c_terminal == "Free"
 
 
+
+
+def test_paper_without_llm_output_counts_as_missed():
+    """Every paper of the test set is scored; an empty/failed extraction is a recall loss."""
+    from peptide_extractor.golden_benchmark import restrict_manual_to_llm_pmids
+
+    manual = [
+        _entry(pmid="1", sequence="FF", type="fiber"),
+        _entry(pmid="2", sequence="KLVFF", type="fiber"),
+        _entry(pmid="2", sequence="KLVFF", type="none"),
+    ]
+    llm = [_entry(pmid="1", sequence="FF", type="fiber", extraction_mode=ExtractionMode.LLM)]
+
+    report = compare_runs(manual, llm, apply_assumptions=False)
+    assert report.manual_pmids == 2
+    assert report.covered_pmids == 1
+    assert report.manual_rows_scored == 3
+    assert report.matched_condition_pairs == 1
+    assert report.sequence_recall == 0.5
+    assert report.condition_precision == 1.0
+
+    # Without an explicit test set the comparison is limited to papers the run covered.
+    scoped = restrict_manual_to_llm_pmids(manual, llm)
+    assert compare_runs(scoped, llm, apply_assumptions=False).manual_rows_scored == 1

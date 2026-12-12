@@ -92,11 +92,11 @@ Used by both `_values_match_normalized()` (1-to-1 benchmark) and `_peptideminer_
 
 Implemented in `compare_runs()` and `benchmark_run_against_golden()`, returning a `GoldenBenchmarkReport`.
 
-Let $P_M$ be the set of manual PMIDs, $P_L$ be the set of LLM PMIDs, and $P_{\text{cov}} = P_M \cap P_L$ be the covered PMIDs. Let $M_{\text{cov}}$ be all manual entries on $P_{\text{cov}}$, partitioned into assembling rows $M_{\text{asm}}$ (`type != "none"`) and non-assembling rows $M_{\text{none}}$ (`type == "none"`). Let $L$ be the LLM entries evaluated.
+Let $P_M$ be the set of manual PMIDs of the test set (the corpus, e.g. `dev10` / `pm_test23`) and $P_L$ the set of PMIDs the LLM run produced output for. **Every paper in $P_M$ is scored**: a paper with a failed or empty extraction ($p \notin P_L$) counts all its manual rows as missed, because producing nothing is an extraction failure, not a gap in the benchmark. (Reports still show $|P_M \cap P_L|$ as "with LLM output".) Only when no PMID list is given (`pmids=None`, plots) is $P_M$ restricted to $P_L$ via `restrict_manual_to_llm_pmids`. For readability below, $P_{\text{cov}} := P_M$. Let $M_{\text{cov}}$ be all manual entries on $P_{\text{cov}}$, partitioned into assembling rows $M_{\text{asm}}$ (`type != "none"`) and non-assembling rows $M_{\text{none}}$ (`type == "none"`). Let $L$ be the LLM entries evaluated.
 
 ### 3.1 Sequence-Level Metrics
 
-Define the unique `(pmid, sequence.upper())` sets on covered papers:
+Define the unique `(pmid, sequence.upper())` sets on the scored papers:
 
 $$S_M = \{(e.\text{pmid},\; \text{upper}(e.\text{sequence})) \mid e \in M_{\text{cov}}\}, \qquad S_L = \{(e.\text{pmid},\; \text{upper}(e.\text{sequence})) \mid e \in L,\; e.\text{pmid} \in P_{\text{cov}}\}$$
 
@@ -152,7 +152,7 @@ This protocol mirrors **Yang et al. (*arXiv:2411.05421v1*, Methods p. 10, Fig. 4
 
 ### 4.1 Prediction-Driven Many-to-One Matching (`_find_best_peptideminer_match`)
 
-Unlike Strict 1-to-1 matching, evaluation is **prediction-driven**: for every LLM prediction $l$ on a covered paper $p \in P_{\text{cov}}$, we select a single best ground-truth row $m^* \in M_p$ (with replacement across predictions):
+Unlike Strict 1-to-1 matching, evaluation is **prediction-driven**: for every LLM prediction $l$ on a paper $p \in P_M \cap P_L$ (a paper without predictions contributes nothing to this protocol by construction), we select a single best ground-truth row $m^* \in M_p$ (with replacement across predictions):
 
 1. **Direct Match Filter**: Find $D(l) = \{m \in M_p \mid \text{upper}(m.\text{seq}) = \text{upper}(l.\text{seq}) \land \text{lower}(m.\text{type}) = \text{lower}(l.\text{type})\}$.
    - If $|D(l)| = 1$: return that unique row.
