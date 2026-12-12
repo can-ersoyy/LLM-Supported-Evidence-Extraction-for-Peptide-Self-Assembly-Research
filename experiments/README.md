@@ -24,6 +24,7 @@ pe experiment list                                    # 3. leaderboard
 | [`local_ollama`](presets/local_ollama.yaml)   | all `gemma4:26b`, Gemini only as loop fallback  | `GOOGLE_API_KEY` + Ollama server | ~50            | < $0.01              |
 
 Every preset is self-contained and commented: read it to see what each option does.
+All presets score against the golden dataset (private, see the main README); without it a run stops before any LLM call and says what is missing.
 Useful command-line overrides: `--corpus smoke2|dev10|pm_test23|"pmid1,pmid2"`, `--repeats 3`.
 
 ## Your own experiment

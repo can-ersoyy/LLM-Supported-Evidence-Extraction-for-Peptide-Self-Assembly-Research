@@ -31,6 +31,10 @@ Full-text JATS XML strings and PDF bytes are **not** stored inside SQLite. Inste
 
 - `upload_xml()` / `upload_pdf()` store content in Azure Blob Storage and save the resulting `blob_url` on `PaperContent`.
 - `PaperContent.get_content(use_cache=True)` calls `download_xml()` or `download_pdf()`, checking a local cache directory first before fetching from Azure Blob Storage.
+- **Azure is optional.** Without `AZURE_STORAGE_CONNECTION_STRING` (`azure_configured()` is false), uploads are written to the
+  local cache only (`data/cache/<format>/<name>`, uncompressed, the same layout as downloaded files) and `blob_url` holds the
+  relative blob name, e.g. `xml/ncbi/PMC123.xml.gz`. Reads never need Azure for files in the cache, so existing full Azure URLs
+  keep working once their files are local. A file missing from the cache then raises `FileNotFoundError`.
 
 ---
 

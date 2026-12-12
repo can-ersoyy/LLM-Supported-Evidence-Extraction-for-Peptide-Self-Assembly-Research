@@ -58,7 +58,7 @@
 | :--- | :--- | :--- |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python environment + dependencies | installs Python 3.10 (pinned in `.python-version`) by itself |
 | [Docker](https://docs.docker.com/get-docker/) (or Podman) | GROBID, the PDF → TEI XML parser | ~4 GB RAM for the container |
-| git with access to the `idp-data` repository | `data/` submodule: SQLite database, golden dataset, caches | needed for benchmarks / experiments |
+| access to the private `idp-data` repository *(optional)* | `data/` submodule: golden dataset, shared database, experiment outputs | only for golden benchmarks / experiments; without it `data/` starts empty and fills itself |
 | [Ollama](https://ollama.com) *(optional)* | local models for the `hybrid_ollama` / `local_ollama` presets | `gemma4:26b` needs ~18 GB VRAM |
 
 All Python dependencies (LangChain, Google GenAI / Ollama / OpenRouter clients, SQLModel, Alembic, PyMuPDF, spaCy +
@@ -69,8 +69,9 @@ dev tools (pytest, ruff, matplotlib).
 
 ```bash
 # 1. Code + data submodule
-git clone --recurse-submodules git@github.com:can-ersoyy/LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research.git
-cd LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research   # already cloned? git submodule update --init
+git clone git@github.com:can-ersoyy/LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research.git
+cd LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembly-Research
+git submodule update --init      # only with access to the private idp-data repo
 
 # 2. Python environment (creates .venv/)
 uv sync
@@ -82,16 +83,15 @@ cp .env.example .env            # then fill in the keys you need (table below)
 docker compose up -d grobid
 curl -s localhost:8070/api/isalive   # -> true
 
-# 5. Database: the shared one (needs the Azure settings) ...
-uv run python data/sync_db.py pull
-#    ... or a new empty one: create the tables, then mark them as up to date for Alembic
+# 5. Database (data/peptide-extractor.db): a new empty one: create the tables, mark them up to date for Alembic
+#    (maintainers: uv run python data/sync_db.py pull fetches the shared one instead)
 uv run python -c "from peptide_extractor.db.database import init_db; init_db()"
 uv run alembic stamp head
 # Later schema changes (git pull): uv run alembic upgrade head
 
 # 6. Check the install
 uv run pytest
-uv run python -m peptide_extractor.cli experiment run experiments/presets/quickstart.yaml   # 2 papers, a few cents
+uv run python -m peptide_extractor.cli experiment run experiments/presets/quickstart.yaml   # 2 papers, a few cents (needs the golden data)
 ```
 
 | `.env` key | Needed for |
@@ -99,7 +99,7 @@ uv run python -m peptide_extractor.cli experiment run experiments/presets/quicks
 | `GOOGLE_API_KEY` | Gemini models: relevance screening, extraction, auditing (all presets) |
 | `NCBI_API_KEY`, `SCOPUS_API_KEY`, `OPEN_ALEX_API_KEY` | `search`, `find_abstracts`, `fetch_fulltext` pipeline steps |
 | `OPENROUTER_API_KEY` | only when a config uses `provider: openrouter` |
-| `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_*` | full-text blob storage and `data/sync_db.py` (shared database) |
+| `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_*` *(optional)* | storing full texts in Azure Blob Storage, and `data/sync_db.py`. Without them full texts are stored locally in `data/cache/xml/` and `data/cache/pdf/` |
 | `DATABASE_URL` *(optional)* | another database than `data/peptide-extractor.db` |
 
 **Local models (optional):** install Ollama, run `ollama pull gemma4:26b`, and point the `*_base_url` fields of
@@ -157,6 +157,8 @@ uv run src/peptide_extractor/cli.py run_pipeline --config config.yaml
 ### 2. Run a Ready-Made Extraction Experiment
 
 Commented presets in [`experiments/presets/`](experiments/presets/) run extraction on benchmark papers and score it against the golden dataset (Gemini only, Gemini + local Ollama, or fully local). See [`experiments/README.md`](experiments/README.md).
+
+The golden dataset is derived from third-party databases and is not public (private `idp-data` submodule). Without it, `experiment run` stops before any LLM call and lists what is missing; extraction on your own papers (`run_pipeline`) does not need it.
 
 ```bash
 uv run python -m peptide_extractor.cli experiment run experiments/presets/quickstart.yaml   # 2 papers, install check

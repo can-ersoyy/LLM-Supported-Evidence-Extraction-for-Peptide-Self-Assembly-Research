@@ -18,6 +18,7 @@ from peptide_extractor.db.database import get_session_context, init_db
 from peptide_extractor.db.extraction_run import ExtractionRun, ExtractionRunStatus
 from peptide_extractor.db.peptide_entry import ExtractionMode, PeptideEntry
 from peptide_extractor.experiments.corpora import guess_corpus_name, resolve_corpus
+from peptide_extractor.experiments.preflight import check_golden_data
 from peptide_extractor.experiments.runtime import (
     CacheMode,
     ExperimentRuntime,
@@ -220,6 +221,9 @@ def run_experiment(
 
     init_db()
     pmids = list(resolve_corpus(spec.corpus))
+    with get_session_context() as s:
+        # Fail before any LLM call / registered run if the corpus can't be scored.
+        check_golden_data(s, pmids, spec.corpus)
     n_repeats = repeats or spec.repeats
     mode = cache_mode or spec.cache
     prices = _load_prices()

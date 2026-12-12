@@ -59,7 +59,7 @@ flowchart TD
     end
 
     subgraph S3["3. Full-Text Retrieval & Storage"]
-        USABLE -->|"fetch_paper_fulltexts<br/>(PMC XML / OpenAlex PDF)"| AZ["Azure Blob Storage + local cache"]
+        USABLE -->|"fetch_paper_fulltexts<br/>(PMC XML / OpenAlex PDF)"| AZ["local cache data/cache/ (+ Azure Blob Storage if configured)"]
         MAN["Manual PDFs (ingest_manual_pdfs)"] --> AZ
         AZ --> PC[("PaperContent (format: xml | pdf)")]
     end
@@ -183,7 +183,7 @@ The golden dataset (`data/golden_dataset_final.csv`) has 19 columns: `sequence, 
 
 ### 4.2 Database tables (`src/peptide_extractor/db/`)
 
-`raw_provider_record`, `paper_metadata`, `paper_relevance`, `paper_content` (pointer to Azure `blob_url` / `pdf_url`, not raw content), `peptide_entry`, `extraction_evaluation`, `golden_disagreement_audit`, `extraction_run` (experiment registry: spec, corpus, git SHA, tokens, cost, metrics).
+`raw_provider_record`, `paper_metadata`, `paper_relevance`, `paper_content` (pointer `blob_url` / `pdf_url`: Azure URL or local blob name, not raw content), `peptide_entry`, `extraction_evaluation`, `golden_disagreement_audit`, `extraction_run` (experiment registry: spec, corpus, git SHA, tokens, cost, metrics).
 
 ### 4.3 Benchmark corpora (`experiments/corpora.py`)
 
@@ -238,7 +238,7 @@ uv run alembic upgrade head
 uv run alembic current
 ```
 
-The DB is shared through Azure Blob Storage: `uv run python data/sync_db.py pull|push`.
+The maintainer's DB is shared through Azure Blob Storage (`uv run python data/sync_db.py pull|push`); without Azure, a new DB is created on first use.
 
 ### 5.5 Benchmarking against the golden dataset
 
@@ -248,7 +248,7 @@ Use `golden_benchmark.py` (strict 1-to-1 P/R/F1, `diagnose_run_per_pmid`, Peptid
 
 ## 6. Current Status & Open Work
 
-Implemented: NCBI/Scopus/Europe PMC/OpenAlex providers, abstract screening, full-text fetching with Azure storage, JATS/TEI/PDF parsing, the `PeptideEntry` schema, all extraction methods including the multi-agent pipeline, reference-free evaluation, golden/PeptideMiner benchmarking, the disagreement auditor, and the experiment harness.
+Implemented: NCBI/Scopus/Europe PMC/OpenAlex providers, abstract screening, full-text fetching with local or Azure storage (Azure optional), JATS/TEI/PDF parsing, the `PeptideEntry` schema, all extraction methods including the multi-agent pipeline, reference-free evaluation, golden/PeptideMiner benchmarking, the disagreement auditor, and the experiment harness.
 
 Active work (see `docs/project_notes/experiment_harness.md` §10–11, `docs/personal_notes/plan.md`, and the latest `docs/seminar_notes/`):
 

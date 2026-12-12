@@ -388,3 +388,48 @@ def test_cached_text_only_inside_runtime(tmp_path):
     with activate_runtime(ExperimentRuntime(cache=cache, cache_mode=CacheMode.REFRESH)):
         cached_text("grobid_tei", {"pdf": "a"}, compute)
     assert len(calls) == 3  # outside, first miss, refresh; the second read was a hit
+
+
+# --------------------------------------------------------------------------------------
+# Preflight: golden data available?
+# --------------------------------------------------------------------------------------
+
+
+def test_golden_preflight(session, tmp_path, monkeypatch):
+    from peptide_extractor.db.paper_content import PaperContent
+    from peptide_extractor.db.paper_metadata import DatasetSubset, PaperMetadata, PaperStatus
+    from peptide_extractor.experiments import preflight
+    from peptide_extractor.experiments.preflight import GoldenDataMissing, check_golden_data
+
+    monkeypatch.setattr(preflight, "DEFAULT_CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(preflight, "azure_configured", lambda: False)
+
+    # Empty database (fresh install): every PMID is reported, with instructions.
+    with pytest.raises(GoldenDataMissing) as err:
+        check_golden_data(session, ["11", "22"], "smoke2")
+    msg = str(err.value)
+    assert "paper not in the database: 2/2 PMIDs (11, 22)" in msg
+    assert "no golden rows to score against: 2/2" in msg
+    assert "git submodule update --init" in msg and "run_pipeline" in msg
+
+    for i, pmid in ((1, "11"), (2, "22")):
+        session.add(PaperMetadata(id=i, pmid=pmid, title=f"P{i}", is_open_access=True, status=PaperStatus.USABLE,
+                                  dataset_subset=DatasetSubset.GOLDEN_BENCHMARK))
+        session.add(_entry(pmid=pmid, paper_id=i))
+    session.add(PaperContent(paper_id=1, format="xml", source="pmc",
+                             blob_url="https://acct.blob.core.windows.net/papers/xml/ncbi/PMC1.xml.gz"))
+    session.commit()
+
+    problems = preflight.find_golden_data_problems(session, ["11", "22"])
+    assert problems == [
+        "no full text fetched: 1/2 PMIDs (22)",
+        f"full text neither in {tmp_path / 'cache'} nor reachable (Azure not configured): 1/2 PMIDs (11)",
+    ]
+
+    # Paper 1's file in the local cache, paper 2 fetched as a local-only blob name: ready.
+    (tmp_path / "cache" / "xml" / "ncbi").mkdir(parents=True)
+    (tmp_path / "cache" / "xml" / "ncbi" / "PMC1.xml.gz").write_text("<a/>")
+    (tmp_path / "cache" / "xml" / "ncbi" / "PMC2.xml.gz").write_text("<a/>")
+    session.add(PaperContent(paper_id=2, format="xml", source="pmc", blob_url="xml/ncbi/PMC2.xml.gz"))
+    session.commit()
+    check_golden_data(session, ["11", "22"], "smoke2")  # no exception

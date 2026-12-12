@@ -53,12 +53,17 @@ def run_cmd(spec_path, repeats, start_repeat, corpus, cache_mode, log_level):
     if corpus and corpus != load_spec(spec_path).corpus:
         # Keep runs on a different corpus out of the main experiment's statistics.
         spec.name = f"{spec.name}@{corpus}"
-    runs = run_experiment(
-        spec,
-        repeats=repeats,
-        start_repeat=start_repeat,
-        cache_mode=CacheMode(cache_mode) if cache_mode else None,
-    )
+    from peptide_extractor.experiments.preflight import GoldenDataMissing
+
+    try:
+        runs = run_experiment(
+            spec,
+            repeats=repeats,
+            start_repeat=start_repeat,
+            cache_mode=CacheMode(cache_mode) if cache_mode else None,
+        )
+    except GoldenDataMissing as e:
+        raise click.ClickException(str(e)) from None
     for r in runs:
         calls = f"{r.n_llm_calls} calls ({r.n_cache_hits} cached)"
         click.echo(f"run {r.run_identifier} [{spec.name} #{r.repeat_index}] {r.status.value}: {calls}")

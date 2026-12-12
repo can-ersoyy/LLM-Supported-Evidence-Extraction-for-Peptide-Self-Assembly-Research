@@ -1,7 +1,11 @@
-"""Azure Blob Storage integration for peptide_extractor.
+"""Paper file storage for peptide_extractor: Azure Blob Storage, or local files only.
 
-Handles uploading and downloading of full-text scientific paper XMLs,
+Handles uploading and downloading of full-text scientific paper XMLs and PDFs,
 transparently applying gzip compression to minimize bandwidth and storage costs.
+
+Every file is also kept in a local cache (``data/cache/<format>/<name>``), which reads check
+first. Azure is optional: without ``AZURE_STORAGE_CONNECTION_STRING`` uploads are written to
+that local cache only and the stored "URL" is the relative blob name (e.g. ``xml/ncbi/PMC1.xml.gz``).
 """
 
 import logging
@@ -34,6 +38,19 @@ def get_blob_service_client(
             "Please set the AZURE_STORAGE_CONNECTION_STRING environment variable."
         )
     return BlobServiceClient.from_connection_string(conn_str)
+
+
+def azure_configured(connection_string: Optional[str] = None) -> bool:
+    """True if an Azure connection string is available (else files are stored locally only)."""
+    return bool(connection_string or os.getenv("AZURE_STORAGE_CONNECTION_STRING"))
+
+
+def _write_local(blob_name: str, raw_bytes: bytes, cache_dir: Optional[Path] = None) -> Path:
+    """Store uncompressed bytes under the cache path that download_file() reads first."""
+    target = (cache_dir or DEFAULT_CACHE_DIR) / blob_name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(raw_bytes)
+    return target
 
 
 def extract_blob_name(
@@ -105,8 +122,12 @@ def upload_file(
     client: Optional[BlobServiceClient] = None,
     compress: bool = True,
     content_type: Optional[str] = None,
+    cache_dir: Optional[Path] = None,
 ) -> str:
     """Upload content to Azure Blob Storage under {format}/{filename}.
+
+    Without Azure (no ``client`` and no AZURE_STORAGE_CONNECTION_STRING) the content is written
+    uncompressed to the local cache instead, and the relative blob name is returned.
 
     Args:
         content: Text string or raw bytes to upload.
@@ -116,10 +137,27 @@ def upload_file(
         client: Optional existing BlobServiceClient.
         compress: Whether to gzip-compress (default True for text/xml).
         content_type: MIME type (auto-detected if None).
+        cache_dir: Local storage directory when Azure is not configured (default: data/cache).
 
     Returns:
-        The URL of the uploaded blob.
+        The URL of the uploaded blob (local mode: the relative blob name).
     """
+    blob_name = build_blob_name(
+        identifier=filename_or_id,
+        format=format,
+        compress=compress,
+    )
+    if isinstance(content, str):
+        raw_bytes = content.encode("utf-8")
+    else:
+        raw_bytes = content
+
+    if client is None and not azure_configured():
+        # Same layout as files downloaded from Azure: uncompressed bytes under the blob name.
+        path = _write_local(blob_name, raw_bytes, cache_dir)
+        logger.debug("Azure not configured; stored %s locally at %s", blob_name, path)
+        return blob_name
+
     blob_client_service = client or get_blob_service_client()
     target_container = container_name
 
@@ -129,17 +167,7 @@ def upload_file(
     except ResourceExistsError:
         pass
 
-    blob_name = build_blob_name(
-        identifier=filename_or_id,
-        format=format,
-        compress=compress,
-    )
     blob_client = container_client.get_blob_client(blob_name)
-
-    if isinstance(content, str):
-        raw_bytes = content.encode("utf-8")
-    else:
-        raw_bytes = content
 
     if compress:
         data_to_upload = gzip.compress(raw_bytes)
@@ -254,6 +282,13 @@ def download_file(
             logger.info("Reading file from cache!")
             return cached_file.read_bytes()
 
+    if client is None and not azure_configured():
+        raise FileNotFoundError(
+            f"Paper file '{blob_name}' is not in the local cache ({target_cache_dir}) and Azure "
+            "storage is not configured (AZURE_STORAGE_CONNECTION_STRING). Re-run fetch_fulltext "
+            "for this paper or copy the file there."
+        )
+
     # 2. Download from Azure Blob Storage
     blob_client_service = client or get_blob_service_client()
     target_container = container_name or DEFAULT_CONTAINER_NAME
@@ -344,11 +379,20 @@ def delete_blob(
         cache_dir: Local base directory for cache (default: data/).
 
     Returns:
-        True if the blob was deleted from Azure, False if it was not found.
+        True if the blob was deleted from Azure (local mode: from the cache), False if it was not found.
     """
     target_container, blob_name = parse_blob_url_or_name(
         blob_url_or_name, container_name=container_name
     )
+
+    if client is None and not azure_configured():
+        cached_file = (cache_dir or DEFAULT_CACHE_DIR) / blob_name
+        if cached_file.exists():
+            cached_file.unlink()
+            return True
+        if not missing_ok:
+            raise FileNotFoundError(f"Paper file '{blob_name}' not found in {cached_file.parent}")
+        return False
 
     blob_client_service = client or get_blob_service_client()
     container_client = blob_client_service.get_container_client(target_container)

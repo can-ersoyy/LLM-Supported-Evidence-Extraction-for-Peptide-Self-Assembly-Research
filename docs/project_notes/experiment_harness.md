@@ -29,6 +29,8 @@ A selector is an experiment name (all finished repeats), `name#1` (one repeat) o
 ## 1b. Running it yourself (typical loop)
 
 Everything runs from the project root; GROBID must be up (`localhost:8070`).
+`experiment run` first checks that every corpus PMID has its paper, a readable full text and golden rows
+(`experiments/preflight.py`); otherwise it stops before any LLM call and lists what is missing.
 
 1. **Write a spec** that inherits the current reference and changes one thing:
    ```yaml

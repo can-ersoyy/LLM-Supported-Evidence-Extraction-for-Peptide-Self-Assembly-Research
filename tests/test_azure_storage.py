@@ -333,3 +333,47 @@ class TestDeleteBlob:
                 client=mock_service,
                 missing_ok=False,
             )
+
+
+class TestLocalOnlyStorage:
+    """Without AZURE_STORAGE_CONNECTION_STRING, files live in the local cache only."""
+
+    @pytest.fixture(autouse=True)
+    def no_azure(self, monkeypatch):
+        monkeypatch.delenv("AZURE_STORAGE_CONNECTION_STRING", raising=False)
+        with patch("peptide_extractor.azure_storage.BlobServiceClient") as mock_cls:
+            yield
+            mock_cls.from_connection_string.assert_not_called()
+
+    def test_upload_xml_then_download_roundtrip(self, tmp_path):
+        xml = "<article><title>Local</title></article>"
+        ref = upload_file(content=xml, filename_or_id="ncbi/PMC1", format="xml", cache_dir=tmp_path)
+
+        assert ref == "xml/ncbi/PMC1.xml.gz"  # relative blob name stored as blob_url
+        # Same layout as files downloaded from Azure: uncompressed bytes under the blob name
+        assert (tmp_path / ref).read_text() == xml
+        assert download_xml(ref, cache_dir=tmp_path) == xml
+
+    def test_upload_pdf_bytes(self, tmp_path):
+        ref = upload_file(content=b"%PDF-1.4", filename_or_id="10_1_x", format="pdf",
+                          compress=False, cache_dir=tmp_path)
+        assert ref == "pdf/10_1_x.pdf"
+        assert download_file(ref, cache_dir=tmp_path) == b"%PDF-1.4"
+
+    def test_old_azure_url_still_read_from_cache(self, tmp_path):
+        (tmp_path / "xml" / "ncbi").mkdir(parents=True)
+        (tmp_path / "xml" / "ncbi" / "PMC2.xml.gz").write_text("<a/>")
+        url = "https://paperstorage.blob.core.windows.net/papers/xml/ncbi/PMC2.xml.gz"
+        assert download_xml(url, cache_dir=tmp_path) == "<a/>"
+
+    def test_missing_file_gives_clear_error(self, tmp_path):
+        with pytest.raises(FileNotFoundError, match="not in the local cache"):
+            download_file("xml/ncbi/PMC404.xml.gz", cache_dir=tmp_path)
+
+    def test_delete_local(self, tmp_path):
+        ref = upload_file(content="<a/>", filename_or_id="ncbi/PMC3", format="xml", cache_dir=tmp_path)
+        assert delete_blob(ref, cache_dir=tmp_path) is True
+        assert not (tmp_path / ref).exists()
+        assert delete_blob(ref, cache_dir=tmp_path) is False
+        with pytest.raises(FileNotFoundError):
+            delete_blob(ref, cache_dir=tmp_path, missing_ok=False)
