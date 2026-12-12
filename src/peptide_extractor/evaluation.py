@@ -177,11 +177,10 @@ def evaluate_extraction(
         from peptide_extractor.llm import LLMController
 
         model = LLMController(
-            provider="ollama",
-            model_name="deepseek-r1:8b",
+            provider="google_genai",
+            model_name="gemini-3.5-flash-lite",
             system_prompt=GROUNDNESS_CHECK_SYSTEM_PROMPT,
             structured_output=GroundnessVerdict,
-            base_url="http://localhost:11435"
         )
 
     active_evidence_fields = list(EVIDENCE_SPAN_FIELDS)

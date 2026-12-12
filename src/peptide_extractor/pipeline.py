@@ -103,8 +103,11 @@ def retrive_ncbi_by_query(
     delete_raw_records=True,
     run_identifier: Optional[int] = None,
     log_to_file: Optional[bool] = None,
+    max_results: Optional[int] = None,
 ):
-    """Wrapper method for doing query search on pubmed/pmc from ncbi provider."""
+    """Wrapper method for doing query search on pubmed/pmc from ncbi provider.
+
+    ``max_results`` limits the papers kept per query (None = every match)."""
     if run_identifier is None:
         run_identifier = int(time.time())
 
@@ -118,7 +121,7 @@ def retrive_ncbi_by_query(
         for query in query_list:
             logger.info(f"Query: {query}")
             try:
-                raw_records.extend(ncbi_provider.search_by_query(query, db=db))
+                raw_records.extend(ncbi_provider.search_by_query(query, db=db, max_results=max_results))
             except Exception as e:
                 # One failing query must not throw away the records of the others.
                 failed_queries.append(query)
@@ -853,6 +856,7 @@ def run_peptide_extraction(
                         extraction_payload,
                         provider,
                         model_name,
+                        filename=f"paper_{paper.id}.{paper_content.format}",
                         factored=factored_extraction,
                         table_provider=table_provider,
                         table_model_name=table_model_name,
@@ -874,11 +878,13 @@ def run_peptide_extraction(
                         extraction_ready_string = to_extraction_ready_string(
                             paper_fulltext
                         )
-                    logger.info(f"Extraction Ready String: {extraction_ready_string}")
+                    logger.info(f"Extraction Ready String: {len(extraction_ready_string)} characters")
+                    logger.debug(f"Extraction Ready String: {extraction_ready_string}")
                     entries = run_extraction(
                         extraction_ready_string,
                         provider,
                         model_name,
+                        filename=f"paper_{paper.id}.{paper_content.format}",
                         max_retries=max_retries,
                         retry_delay=retry_delay,
                         **agentic_kwargs,
@@ -969,7 +975,7 @@ def run_evaluation(
     """Reference-free evaluation of PeptideEntry rows selected by ``kwargs``.
 
     ``provider``/``model_name``/``base_url`` choose the groundedness judge; without
-    them evaluate_extraction's default (Ollama deepseek-r1:8b) is used.
+    them evaluate_extraction's default (gemini-3.5-flash-lite) is used.
     """
     if run_identifier is None:
         run_identifier = int(time.time())

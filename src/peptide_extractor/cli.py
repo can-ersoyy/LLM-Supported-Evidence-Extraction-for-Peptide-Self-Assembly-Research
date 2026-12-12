@@ -130,6 +130,9 @@ def run_pipeline(config, log_to_file):
 
     steps = cfg.get("steps") or []
     logger.info(f"Loaded config from '{config}'. Steps to execute: {steps}")
+    # step -> number of failed items; reported at the end and turned into exit code 1
+    step_failures: dict[str, int] = {}
+    extraction_run_id: "int | None" = None  # evaluation defaults to this run's entries
 
     if "search" in steps:
         search_cfg = _section(cfg, "search")
@@ -145,6 +148,7 @@ def run_pipeline(config, log_to_file):
                 query_list=queries,
                 run_identifier=run_identifier,
                 log_to_file=step_enabled,
+                max_results=search_cfg.get("max_results"),
             )
 
     if "deduplicate" in steps:
@@ -204,8 +208,11 @@ def run_pipeline(config, log_to_file):
             )
             end_time = time.time()
             logger.info(
-                f"Relevance Success: {success}, Fails: {fails}, Identifier: {identifier}, Time: {end_time - start_time}"
+                f"Relevance: {len(success)} papers screened, {len(fails)} failed, "
+                f"Identifier: {identifier}, Time: {end_time - start_time:.1f}s"
             )
+            if fails:
+                step_failures["relevance"] = len(fails)
 
     if "fetch_fulltext" in steps or "fetch" in steps:
         ft_cfg = _section(cfg, "fetch") or _section(cfg, "fetch_fulltext")
@@ -239,6 +246,8 @@ def run_pipeline(config, log_to_file):
             logger.info(
                 f"Fetch Fulltext Success: {success}, Fails: {fails}, Identifier: {identifier}"
             )
+            if fails:
+                step_failures["fetch_fulltext"] = len(fails) if isinstance(fails, (list, tuple, set)) else int(fails)
 
     if "extraction" in steps:
         ext_cfg = _section(cfg, "extraction")
@@ -298,6 +307,9 @@ def run_pipeline(config, log_to_file):
             logger.info(
                 f"Extraction failed for papers with IDs: {fails}, Identifier: {identifier}, Time: {end_time - start_time}"
             )
+            extraction_run_id = identifier
+            if fails:
+                step_failures["extraction"] = len(fails)
 
     if "evaluation" in steps:
         eval_cfg = _section(cfg, "evaluation")
@@ -316,11 +328,13 @@ def run_pipeline(config, log_to_file):
                 model_name=eval_cfg.get("model_name"),
                 base_url=eval_cfg.get("base_url"),
                 **retry_opts,
-                # Without a filter the golden (manual) rows would be evaluated too, one LLM call each.
+                # Without a filter the golden (manual) rows would be evaluated too, one LLM call each;
+                # after an extraction step only that run's entries (not every earlier run again).
                 **_with_default_selector(
                     dict(eval_cfg.get("kwargs") or {}),
                     _ENTRY_SELECTORS,
-                    {"extraction_mode": ExtractionMode.LLM},
+                    {"extraction_mode": ExtractionMode.LLM}
+                    | ({"run_identifier": extraction_run_id} if extraction_run_id is not None else {}),
                     "evaluation",
                 ),
             )
@@ -328,6 +342,8 @@ def run_pipeline(config, log_to_file):
             logger.info(
                 f"Evaluation failed for peptide entries with IDs: {fails}, Identifier: {identifier}, Time: {end_time - start_time}"
             )
+            if fails:
+                step_failures["evaluation"] = len(fails)
 
     if "visualization" in steps:
         viz_cfg = _section(cfg, "visualization")
@@ -355,6 +371,12 @@ def run_pipeline(config, log_to_file):
             logger.info(
                 f"Visualization generated {len(results)} diagrams, Identifier: {identifier}, Time: {end_time - start_time}"
             )
+
+    if step_failures:
+        summary = ", ".join(f"{step}: {n} failed" for step, n in step_failures.items())
+        logger.error(f"Pipeline finished with failures ({summary}); see the step logs above.")
+        raise SystemExit(1)
+    logger.info("Pipeline finished without failures.")
 
 
 @cli.command(name="visualize")

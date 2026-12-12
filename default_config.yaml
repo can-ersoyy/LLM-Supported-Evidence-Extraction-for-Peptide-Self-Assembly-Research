@@ -1,16 +1,73 @@
+# =====================================================================================
+# Example pipeline run: find papers -> screen abstracts -> fetch full texts -> extract -> evaluate
+# =====================================================================================
+#   uv run python -m peptide_extractor.cli run_pipeline --config default_config.yaml
+#
+# Works on a new, empty database with only GOOGLE_API_KEY and NCBI_API_KEY in .env (OPEN_ALEX_API_KEY
+# recommended). This example finds 7 open-access papers and costs a few cents.
+# Re-running: relevance and fetch_fulltext only handle papers not done yet; extraction makes a new
+# run (new run_identifier) on up to `limit` usable papers, and evaluation checks that run's entries.
+# Results: SQLite database data/peptide-extractor.db (table peptide_entry), logs in data/logs/<step>/.
+# The command exits with code 1 if any step had failures (see the summary at the end of the log).
+# -------------------------------------------------------------------------------------
 log_level: "INFO"
-# Enable storing logs for each step in docs/logs/[step]/{run_identifier}.log
-log_to_file: true
+log_to_file: true          # also write each step's log to data/logs/<step>/<run_id>.log
 ncbi_batch_size: 100
 
-# List of steps to run in order (e.g. search, fetch, relevance, extraction, evaluation)
-steps:
-  - extraction
+steps:                     # run in this order; remove the ones you don't need
+  - search                 # NCBI query -> paper_metadata (status: not_processed)
+  - deduplicate            # drop duplicate DOIs
+  - find_abstracts         # fill missing abstracts from OpenAlex
+  - clean_empty            # drop papers without title/abstract
+  - relevance              # LLM abstract screening -> usable | discard
+  - fetch_fulltext         # full text of usable papers -> data/cache/ (or Azure, if configured)
+  - extraction             # LLM extraction -> peptide_entry rows with evidence spans
+  - evaluation             # reference-free check: completeness + groundedness (LLM judge)
+  - visualization          # plots -> data/diagrams/<run_id>/
+
+search:
+  db: "pmc"                # "pmc" (full-text database) or "pubmed"
+  queries:                 # NCBI query syntax: https://pubmed.ncbi.nlm.nih.gov/help/#search-tags
+    - 'KLVFF[Title] AND "open access"[filter]'
+  max_results: 20          # per query; broad queries ("peptide self-assembly") match thousands
+
+relevance:
+  provider: "google"
+  model_name: "gemini-3.5-flash-lite"
+  batch_size: 50           # abstracts per LLM call
+  delay_seconds: 3
+
+fetch_fulltext:
+  content_format: "xml"    # "xml": PMC full text (text + tables, no figure images).
+                           # "pdf": open-access PDF via OpenAlex; needs GROBID (docker compose up -d grobid)
+                           #        and gives the extraction table/figure images to look at.
 
 extraction:
+  # Same settings as the reference experiment experiments/presets/gemini.yaml
   provider: "google"
   model_name: "gemini-3.5-flash-lite"
   delay_seconds: 4
+  agentic: true            # multi-agent pipeline: scout -> prose / table / figure agents -> sandbox
+  hybrid_protocol: true    # grounded extraction + deterministic defaults (25 °C RT, 'Free' termini, pH from solvent)
+  tables_as_images: true   # use table/figure images when the paper is a PDF
+  images_as_images: true
+  max_retries: 2
+  retry_delay: 5.0
+  agentic_config:
+    enable_reviewer: false
+    figure_derender: true
+    table_split_parts: 2
+    table_split_min_cells: 60
   kwargs:
-    limit: 3
-    id: [130, 257, 941, 958, 1074]
+    limit: 5               # at most 5 papers per run; remove to extract every usable paper
+
+evaluation:
+  provider: "google"       # groundedness judge (default gemini-3.5-flash-lite);
+  model_name: "gemini-3.5-flash-lite"   # a local judge: provider: ollama, model_name: ..., base_url: http://localhost:11434
+
+visualization:
+  model: peptide_entry
+  operations:
+    - peptide_column_completion   # how often each field was filled
+    - extractions_per_paper
+  file_format: png

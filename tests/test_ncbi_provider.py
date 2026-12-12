@@ -279,6 +279,22 @@ class TestNCBIProviderSearchByQuery:
 
     @patch("peptide_extractor.providers.time.sleep")
     @patch("peptide_extractor.providers.requests.get")
+    def test_search_by_query_max_results(self, mock_get, mock_sleep, sample_pubmed_xml):
+        provider = NCBIProvider(api_key="key", batch_size=100)
+        resp_count = MagicMock(content=b'{"esearchresult": {"count": "5000"}}')
+        resp_ids = MagicMock(content=b'{"esearchresult": {"idlist": ["31000001", "31000002"]}}')
+        resp_fetch = MagicMock(content=sample_pubmed_xml.encode("utf-8"))
+        mock_get.side_effect = [resp_count, resp_ids, resp_fetch]
+
+        provider.search_by_query("peptide", max_results=2)
+
+        # One ID page of exactly max_results, not 50 pages of 100
+        assert mock_get.call_count == 3
+        ids_params = mock_get.call_args_list[1].kwargs["params"]
+        assert (ids_params["retstart"], ids_params["retmax"]) == (0, 2)
+
+    @patch("peptide_extractor.providers.time.sleep")
+    @patch("peptide_extractor.providers.requests.get")
     def test_search_by_query_zero_matches(self, mock_get, mock_sleep, ncbi_provider):
         resp_count = MagicMock()
         resp_count.content = b'{"esearchresult": {"count": "0"}}'

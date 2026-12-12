@@ -79,10 +79,15 @@ class NCBIProvider(BaseProvider):
         obj = json.loads(response)
         return obj["esearchresult"]["idlist"]
 
-    def search_by_query(self, query: str, db="pubmed") -> List[RawProviderRecord]:
+    def search_by_query(
+        self, query: str, db="pubmed", max_results: Optional[int] = None
+    ) -> List[RawProviderRecord]:
         """
         The usage of efetch here is to retrieve the abstract and title of the
         papers for metadata object before retrieving the fulltext. Hence db=pubmed
+
+        ``max_results`` keeps only the first N matches (None = all of them; broad
+        queries can match tens of thousands of papers).
         """
 
         results: list[RawProviderRecord] = []
@@ -103,6 +108,9 @@ class NCBIProvider(BaseProvider):
             return []
 
         matches = int(self.extract_match_count(response.content))
+        if max_results is not None and matches > max_results:
+            logger.info(f"Query matches {matches} papers; keeping the first {max_results} (max_results)")
+            matches = max_results
         time.sleep(0.1)
 
         for index_counter in range(0, matches, self.batch_size):
@@ -116,7 +124,7 @@ class NCBIProvider(BaseProvider):
                 }
 
                 params["retstart"] = index_counter
-                params["retmax"] = self.batch_size
+                params["retmax"] = min(self.batch_size, matches - index_counter)
 
                 try:
                     response = requests.get(

@@ -101,14 +101,14 @@ Supported `steps` values (executed in the order checked by `cli.py`):
 
 | Step Name | Pipeline Function | Key Config Fields |
 | :--- | :--- | :--- |
-| `search` | `retrive_ncbi_by_query` | `db` (`"pmc"` / `"pubmed"`), `queries`, `run_identifier` |
+| `search` | `retrive_ncbi_by_query` | `db` (`"pmc"` / `"pubmed"`), `queries`, `max_results` (per query; default: every match), `run_identifier` |
 | `deduplicate` | `deduplicate_by_doi` | `normalize`, `remove_empty` (never deletes golden papers or papers with content/relevance/extraction/audit rows) |
 | `find_abstracts` | `find_abstracts_by_doi` | Uses `OPEN_ALEX_API_KEY` |
 | `clean_empty` | `remove_empty_abstract_title_papers` | — (same protection as `deduplicate`) |
 | `relevance` | `run_bulk_relevance_screening` | `provider`, `model_name`, `base_url` (Ollama only), `batch_size`, `delay_seconds`, `kwargs` |
 | `fetch_fulltext` / `fetch` | `fetch_paper_fulltexts` | `kwargs` (e.g., `id`, `limit`, `status`) |
 | `extraction` | `run_peptide_extraction` | `provider`, `model_name`, `tables_as_images`, `factored_extraction`, `agentic`, `agentic_config` (dict of `AgenticExtractionConfig` fields), `hybrid_protocol`, `peptideminer_protocol`, `reviewer_provider`, `reviewer_model_name`, `max_refinement_rounds`, `delay_seconds`, `kwargs` |
-| `evaluation` | `run_evaluation` | `provider`, `model_name`, `base_url` (groundedness judge; default Ollama `deepseek-r1:8b`), `kwargs` (e.g., `run_identifier`, `limit`). PDF papers are scored against their GROBID TEI |
+| `evaluation` | `run_evaluation` | `provider`, `model_name`, `base_url` (groundedness judge; default `gemini-3.5-flash-lite`), `kwargs` (e.g., `run_identifier`, `limit`). PDF papers are scored against their GROBID TEI |
 | `visualization` | `run_visualization` | `model`, `operations`, `output_dir`, `file_format`, `dpi`, `limit`, `offset`, `plot_kwargs` |
 
 Unknown step names are rejected before anything runs. If a step's `kwargs` contain no record filter (`id`, `pmid`, `doi`, `status`, `run_identifier`, ...), a safe default applies: `relevance` → `status: not_processed`, `fetch` and `extraction` → `status: usable`, `evaluation` → `extraction_mode: llm`. Golden-benchmark papers keep their status when screened (the verdict is still stored).

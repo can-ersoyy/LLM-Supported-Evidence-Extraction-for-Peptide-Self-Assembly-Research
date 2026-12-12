@@ -164,7 +164,7 @@ Each extracted `PeptideLLMEntry` contains:
    - **Location-grounded fields (`EVIDENCE_SPAN_FIELDS` + optional `conjugate_partner`)**:
      1. Parses `fulltext` into a sentence-segmented `Node` tree (`parse_xml` -> `add_sentences`).
      2. Looks up each field's `evidence_span` location tag via `get_node_by_id()`.
-     3. Sends `[(field, value, quote_text), ...]` to `groundness_check_llm()` (`GROUNDNESS_CHECK_SYSTEM_PROMPT` -> `GroundnessVerdict(field_verdict: dict)`, defaulting to `ollama` `deepseek-r1:8b` at `http://localhost:11435`).
+     3. Sends `[(field, value, quote_text), ...]` to `groundness_check_llm()` (`GROUNDNESS_CHECK_SYSTEM_PROMPT` -> `GroundnessVerdict(field_verdict: dict)`, defaulting to Google `gemini-3.5-flash-lite`; set `provider`/`model_name`/`base_url` in the `evaluation` config to use another judge, e.g. a local Ollama model).
    - **Verbatim fields (`preparation_protocol`)**: Verified directly via exact substring match or `rapidfuzz.fuzz.partial_ratio >= 90.0`.
    - **Detection methods (`detection_method`)**: Split by `,`; grounded if `>= 80%` of listed methods match in `fulltext` (exact or fuzzy `>= 90.0`).
 

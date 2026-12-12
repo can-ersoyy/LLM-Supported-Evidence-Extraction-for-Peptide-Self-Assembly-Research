@@ -112,47 +112,35 @@ All commands below run from the project root.
 
 ## Quick Start (CLI)
 
-### 1. Run Pipeline Steps via YAML Config
+### 1. Extract Data from Your Own Papers
 
-Create a `config.yaml` (or use `default_config.yaml`):
-
-```yaml
-log_level: "INFO"
-log_to_file: true
-ncbi_batch_size: 100
-
-steps:
-  - search
-  - deduplicate
-  - find_abstracts
-  - clean_empty
-  - relevance
-  - fetch_fulltext
-  - extraction
-  - evaluation
-
-search:
-  db: "pmc"
-  queries:
-    - "peptide self-assembly"
-
-relevance:
-  model_name: "gemini-3.5-flash-lite"
-  provider: "google"
-  batch_size: 50
-  delay_seconds: 3
-
-extraction:
-  provider: "google"
-  model_name: "gemini-3.5-flash-lite"
-  delay_seconds: 4
-```
-
-Execute the pipeline:
+[`default_config.yaml`](default_config.yaml) is a commented, ready-to-run example of the whole pipeline. On a new database it
+finds 7 open-access papers on KLVFF, screens their abstracts, fetches the full texts, extracts peptide records with the
+agentic pipeline, and checks them, for a few cents:
 
 ```bash
-uv run src/peptide_extractor/cli.py run_pipeline --config config.yaml
+uv run python -m peptide_extractor.cli run_pipeline --config default_config.yaml
 ```
+
+| Step | What it does | Output |
+| :--- | :--- | :--- |
+| `search` | NCBI query (`queries`, `max_results` per query) | `paper_metadata` rows |
+| `deduplicate`, `find_abstracts`, `clean_empty` | drop duplicate DOIs, fill missing abstracts (OpenAlex), drop papers without abstract | |
+| `relevance` | LLM screening of title + abstract | paper status `usable` / `discard` |
+| `fetch_fulltext` | full text of usable papers (PMC XML, or open-access PDF) | files in `data/cache/xml/`, `data/cache/pdf/` |
+| `extraction` | LLM extraction, each field grounded in a sentence / table / figure id | `peptide_entry` rows (one run per call) |
+| `evaluation` | completeness + groundedness check by an LLM judge | `extraction_evaluation` rows |
+| `visualization` | plots | `data/diagrams/<run_id>/` |
+
+To use it for your own topic, change `search.queries` (NCBI syntax, e.g. `diphenylalanine[Title] AND hydrogel`) and
+`max_results`, and raise or remove `extraction.kwargs.limit`. Results are in the SQLite database
+`data/peptide-extractor.db`; logs in `data/logs/<step>/`. The command exits with code 1 if a step had failures.
+
+> [!NOTE]
+> **Tables and figures as images need PDFs.** PMC XML (the default `fetch_fulltext.content_format: xml`) gives the
+> extraction the text and the table contents, but no figure images. With `content_format: pdf` the open-access PDF is
+> downloaded and parsed by GROBID (`docker compose up -d grobid`), and the table/figure crops are sent to the
+> table and figure agents. Without GROBID running, PDFs fall back to a simpler text-only parser.
 
 ### 2. Run a Ready-Made Extraction Experiment
 
@@ -169,7 +157,7 @@ uv run python -m peptide_extractor.cli experiment list
 ### 3. Generate Visualizations
 
 ```bash
-uv run src/peptide_extractor/cli.py visualize \
+uv run python -m peptide_extractor.cli visualize \
   --model peptide_entry \
   --operation peptide_column_completion \
   --format png

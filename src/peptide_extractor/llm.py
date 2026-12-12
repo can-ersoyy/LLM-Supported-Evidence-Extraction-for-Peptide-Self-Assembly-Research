@@ -22,6 +22,17 @@ from peptide_extractor.loop_guard import (
 
 logger = logging.getLogger(__name__)
 
+
+class _DropGoogleAFCNotice(logging.Filter):
+    """The google-genai SDK warns about automatic function calling on every structured-output
+    call ("Direct use of automatic function calling ..."); it is not actionable here."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "automatic function calling" not in record.getMessage()
+
+
+logging.getLogger("google_genai.models").addFilter(_DropGoogleAFCNotice())
+
 load_env()
 
 

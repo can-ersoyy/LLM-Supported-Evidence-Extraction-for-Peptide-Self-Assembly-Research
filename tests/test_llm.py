@@ -458,3 +458,16 @@ def test_factored_extraction_uses_separate_table_provider_and_model(monkeypatch)
 
 
 
+
+
+def test_google_afc_notice_is_filtered(caplog):
+    import logging
+
+    import peptide_extractor.llm  # noqa: F401  (installs the filter)
+
+    log = logging.getLogger("google_genai.models")
+    with caplog.at_level(logging.WARNING, logger="google_genai.models"):
+        log.warning("Direct use of automatic function calling (AFC) in Models.generate_content is not recommended.")
+        log.warning("some other SDK warning")
+    messages = [r.getMessage() for r in caplog.records]
+    assert messages == ["some other SDK warning"]
