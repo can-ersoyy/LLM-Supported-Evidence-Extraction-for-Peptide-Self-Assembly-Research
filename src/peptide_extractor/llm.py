@@ -51,16 +51,115 @@ class StreamingTokenPrinter(BaseCallbackHandler):
         logger.info("\n--- [End of Stream] ---\n")
 
 
+OPENAI_PROVIDERS = ("openai", "open_ai", "open-ai")
+
+# OpenAI reasoning models (o-series, gpt-5 family) only accept the default sampling settings
+# and answer a request carrying e.g. ``temperature=0`` with HTTP 400.
+_OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5")
+_OPENAI_SAMPLING_PARAMS = ("temperature", "top_p")
+
+
+def is_openai_provider(provider: Optional[str]) -> bool:
+    return (provider or "").lower().strip() in OPENAI_PROVIDERS
+
+
+def openai_rejects_sampling(model_name: Optional[str], params: Optional[Dict[str, Any]] = None) -> bool:
+    """True for OpenAI models that reject ``temperature`` / ``top_p`` (reasoning models).
+
+    ``gpt-5*-chat`` models and gpt-5 models with ``reasoning_effort="none"`` accept them.
+    Unknown models are handled at call time (see ``LLMController._drop_openai_sampling``).
+    """
+    model = (model_name or "").lower().strip()
+    if not model.startswith(_OPENAI_REASONING_PREFIXES) or "chat" in model:
+        return False
+    params = params or {}
+    effort = params.get("reasoning_effort") or (params.get("reasoning") or {}).get("effort")
+    return effort != "none"
+
+
+def is_unsupported_sampling_error(exc: BaseException) -> bool:
+    """True for an OpenAI 400 rejecting temperature/top_p ("Unsupported value/parameter")."""
+    status = getattr(exc, "status_code", None)
+    if status is not None and status != 400:
+        return False
+    msg = str(exc).lower()
+    return any(p in msg for p in _OPENAI_SAMPLING_PARAMS) and (
+        "unsupported" in msg or "not supported" in msg or "does not support" in msg
+    )
+
+
+def _all_objects_closed(schema: Any) -> bool:
+    """Every object in a JSON schema has ``additionalProperties: false`` and all keys required."""
+    if isinstance(schema, dict):
+        if schema.get("type") == "object" or "properties" in schema:
+            props = schema.get("properties", {})
+            if schema.get("additionalProperties") is not False:
+                return False
+            if set(schema.get("required", [])) != set(props):
+                return False
+        return all(_all_objects_closed(v) for v in schema.values())
+    if isinstance(schema, list):
+        return all(_all_objects_closed(v) for v in schema)
+    return True
+
+
+def openai_strict_compatible(schema: Type[BaseModel]) -> bool:
+    """Whether OpenAI's strict Structured Outputs accept ``schema``.
+
+    Uses the OpenAI SDK's own conversion (the one ``chat.completions.parse`` sends). It makes
+    optional fields required-but-nullable and closes plain objects, but free-form ``dict``
+    fields (e.g. ``GroundnessVerdict.field_verdict``) stay open, which strict mode rejects.
+    """
+    try:
+        from openai.lib._pydantic import to_strict_json_schema
+
+        return _all_objects_closed(to_strict_json_schema(schema))
+    except Exception:
+        return False
+
+
+def openai_structured_method(schema: Type[BaseModel]) -> str:
+    """Structured-output method for ChatOpenAI.
+
+    ``json_schema`` with a Pydantic class goes through ``chat.completions.parse``, which always
+    sends the schema in strict mode: decoding is constrained to the schema, so the output always
+    parses (all extraction/agentic schemas pass the strict check). ``json_mode`` (used for
+    Google) does not enforce the schema on OpenAI and needs "JSON" in the prompt. Schemas
+    strict mode rejects (open ``dict`` fields) use non-strict ``function_calling`` instead.
+    """
+    return "json_schema" if openai_strict_compatible(schema) else "function_calling"
+
+
 def get_chat_model(
     provider: str = "google_genai",
     base_url: Optional[str] = None,
     model_name: Optional[str] = None,
-    temperature: float = 0.0,
+    temperature: Optional[float] = 0.0,
     api_key: Optional[str] = None,
     **kwargs: Any,
 ) -> BaseChatModel:
     """Instantiate a provider-agnostic LangChain BaseChatModel."""
     provider_clean = provider.lower().strip()
+
+    if provider_clean in OPENAI_PROVIDERS:
+        try:
+            from langchain_openai import ChatOpenAI
+        except ImportError:
+            raise ImportError("OpenAI LangChain package not installed (uv add langchain-openai).")
+
+        resolved_key = api_key or os.getenv("OPENAI_API_KEY")
+        if not resolved_key:
+            raise ValueError("OpenAI API key not found (set OPENAI_API_KEY).")
+        params: Dict[str, Any] = dict(kwargs)
+        if temperature is not None:
+            params["temperature"] = temperature
+        if openai_rejects_sampling(model_name, params):
+            dropped = [p for p in _OPENAI_SAMPLING_PARAMS if params.pop(p, None) is not None]
+            if dropped:
+                logger.debug(f"OpenAI reasoning model {model_name}: not sending {dropped}")
+        # base_url is ignored on purpose: per-role base_url falls back to the table/Ollama URL in
+        # agentic configs. ChatOpenAI reads OPENAI_BASE_URL itself for proxies / compatible APIs.
+        return ChatOpenAI(model=model_name, api_key=resolved_key.strip(), **params)
 
     if provider_clean in ("google_genai", "google", "google-genai"):
         from langchain_google_genai import ChatGoogleGenerativeAI
@@ -187,7 +286,17 @@ class LLMController:
             # v2: truncated retries go to the fallback; new key so pre-fix cached retries are not reused.
             self.model_options["loop_guard_retry_check"] = RETRY_MIN_KEEP
 
-        if self.structured_output and provider != "ollama":
+        self._build_structured_llm()
+
+    def _build_structured_llm(self) -> None:
+        provider = self.provider
+        if self.structured_output and is_openai_provider(provider):
+            # Strict json_schema where the schema allows it, else function calling (see
+            # openai_structured_method). No json_mode fallback: it would not enforce the schema.
+            self.structured_llm = self.llm.with_structured_output(
+                self.structured_output, method=openai_structured_method(self.structured_output)
+            )
+        elif self.structured_output and provider != "ollama":
             try:
                 self.structured_llm = self.llm.with_structured_output(
                     self.structured_output, method="json_mode"
@@ -276,15 +385,42 @@ class LLMController:
                     f"{self.fallback.model_name}"
                 )
                 return self.fallback._invoke(messages, callbacks)
-        return self._invoke_once(
-            messages,
-            callbacks,
-            lambda config: (
+        def call(config: Optional[dict]) -> Any:
+            # self.structured_llm is read on every attempt: _drop_openai_sampling replaces it.
+            return (
                 self.structured_llm.invoke(messages, config=config)
                 if config is not None
                 else self.structured_llm.invoke(messages)
-            ),
+            )
+
+        def openai_call(config: Optional[dict]) -> Any:
+            try:
+                return call(config)
+            except Exception as exc:
+                if not (is_unsupported_sampling_error(exc) and self._drop_openai_sampling()):
+                    raise
+                return call(config)
+
+        return self._invoke_once(
+            messages, callbacks, openai_call if is_openai_provider(self.provider) else call
         )
+
+    def _drop_openai_sampling(self) -> bool:
+        """Rebuild the OpenAI model without temperature/top_p after the API rejected them.
+
+        Covers reasoning models ``openai_rejects_sampling`` does not know by name. Returns
+        False if there was nothing to drop (the error is then re-raised).
+        """
+        update = {p: None for p in _OPENAI_SAMPLING_PARAMS if getattr(self.llm, p, None) is not None}
+        if not update:
+            return False
+        logger.warning(
+            f"{self.stage}: OpenAI model {self.model_name} rejected {sorted(update)}; "
+            "retrying with the model defaults"
+        )
+        self.llm = self.llm.model_copy(update=update)
+        self._build_structured_llm()
+        return True
 
     def _invoke_once(self, messages: List[BaseMessage], callbacks: Optional[list], call: Any) -> Any:
         from peptide_extractor.experiments.runtime import (
@@ -394,7 +530,7 @@ class LLMController:
             if provider_clean in ("ollama", "langchain_ollama"):
                 raise ValueError(
                     f"Direct PDF input is not supported by provider '{self.provider}'. "
-                    "Use 'google_genai' or 'open_router', or pass extracted text instead."
+                    "Use 'google_genai', 'openai' or 'open_router', or pass extracted text instead."
                 )
             encoded_pdf = base64.b64encode(paper_content).decode("utf-8")
             messages.append(

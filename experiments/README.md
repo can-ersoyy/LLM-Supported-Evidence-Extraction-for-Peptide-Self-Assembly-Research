@@ -22,6 +22,7 @@ pe experiment list                                    # 3. leaderboard
 | [`gemini`](presets/gemini.yaml)               | all Gemini 3.5 Flash-Lite                         | `GOOGLE_API_KEY`                  | ~58            | ~$0.066              |
 | [`hybrid_ollama`](presets/hybrid_ollama.yaml) | scout/prose Gemini, tables/figures `gemma4:26b` | `GOOGLE_API_KEY` + Ollama server | ~57            | ~$0.02               |
 | [`local_ollama`](presets/local_ollama.yaml)   | all `gemma4:26b`, Gemini only as loop fallback  | `GOOGLE_API_KEY` + Ollama server | ~50            | < $0.01              |
+| [`openai`](presets/openai.yaml)               | all OpenAI (model id to fill in)                  | `OPENAI_API_KEY`                  | not run yet    | add to `prices.yaml` |
 
 Every preset is self-contained and commented: read it to see what each option does.
 All presets score against the golden dataset (private, see the main README); without it a run stops before any LLM call and says what is missing.

@@ -15,8 +15,29 @@ All LLM calls go through `LLMController` (`src/peptide_extractor/llm.py`), which
 | `google_genai`, `google`, `google-genai` | `ChatGoogleGenerativeAI` | `GOOGLE_AI_KEY`, `GOOGLE_API_KEY`, `GEMINI_API_KEY` | `method="json_mode"` (fallback to default) |
 | `ollama`, `langchain_ollama` | `ChatOllama` (`num_ctx=32000`, `num_predict=5000`) | None (`base_url` optional, e.g. `http://localhost:11435`) | `method="json_schema"` (fallback to default) |
 | `open_router`, `openrouter`, `open-router` | `ChatOpenRouter` | `OPENROUTER_API_KEY`, `OPEN_ROUTER_API_KEY` | `method="json_mode"` (fallback to default) |
+| `openai`, `open_ai`, `open-ai` | `ChatOpenAI` (`langchain-openai`, synchronous Chat Completions) | `OPENAI_API_KEY` (`base_url` ignored; `OPENAI_BASE_URL` for a proxy) | strict `method="json_schema"`; `function_calling` for schemas strict mode rejects (see 1.2) |
 
 Streaming token output to `stdout` is supported via `StreamingTokenPrinter` (`stream=True`).
+
+### 1.2 OpenAI Specifics
+
+- **Structured output.** `openai_structured_method()` picks `json_schema` when `openai_strict_compatible()` accepts the
+  Pydantic schema (checked with the OpenAI SDK's own `to_strict_json_schema`, the conversion `chat.completions.parse`
+  sends). That is strict Structured Outputs: decoding is constrained to the schema, optional fields become required but
+  nullable, so every answer parses. All extraction, agentic, relevance and auditor schemas pass. Schemas with free-form
+  `dict` fields (`GroundnessVerdict.field_verdict`) cannot be strict and use non-strict `function_calling`. `json_mode`
+  (used for Google) is not used: on OpenAI it does not enforce the schema and requires "JSON" in the prompt.
+- **Images and PDFs.** Table/figure crops are already `image_url` blocks with `data:image/png;base64,...` URLs
+  (`parsers._node_image_block`), which `ChatOpenAI` sends unchanged; direct-PDF `file` blocks are converted to OpenAI
+  `file_data` parts. No OpenAI-specific message code.
+- **Sampling parameters.** Reasoning models (`o1`/`o3`/`o4*`, `gpt-5*` except `*-chat*` and `reasoning_effort="none"`)
+  reject `temperature`/`top_p`; `get_chat_model` does not send them for those names, and `temperature=None` is never sent.
+  For other models that reject them, `LLMController` catches the 400 ("Unsupported value/parameter"), rebuilds the model
+  without them and retries the call once. Other providers are unaffected.
+- **Usage and cache.** Token counts come from LangChain `usage_metadata` (OpenAI `output_tokens` include reasoning tokens);
+  the LLM cache key contains provider and model, so OpenAI and Gemini answers never collide. Prices go into
+  `experiments/prices.yaml` (no OpenAI prices are filled in). Example spec: `experiments/presets/openai.yaml`.
+- Per-role overrides work as for any provider, e.g. `figure_provider: openai` with everything else on Gemini.
 
 ---
 

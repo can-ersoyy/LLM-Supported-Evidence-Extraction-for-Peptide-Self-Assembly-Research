@@ -1,0 +1,55 @@
+# =====================================================================================
+# PRESET: openai  --  the gemini pipeline with every agent role on an OpenAI model
+# =====================================================================================
+# Same pipeline choices as presets/gemini.yaml; only the models differ. Not run yet: no
+# F1 / cost numbers. Smoke-check it on 2 papers before a dev10 run.
+#
+#   Needs:   OPENAI_API_KEY in .env, GROBID running (docker compose up -d grobid)
+#            (GOOGLE_API_KEY only if you set audit: true or move a role back to Gemini)
+#   Run:     uv run python -m peptide_extractor.cli experiment run experiments/presets/openai.yaml --corpus smoke2
+#   Cost:    add the model to experiments/prices.yaml first, otherwise cost shows as "-"
+#
+# Structured output uses OpenAI strict json_schema; reasoning models (o-series, gpt-5*) get
+# no temperature (see docs/project_notes/llm_methods.md §1.2).
+# Mixed setups work per role, e.g. keep provider/model_name on Gemini and set only
+#   agentic_config: {figure_provider: openai, figure_model_name: <model>}
+# All agentic_config fields: AgenticExtractionConfig in src/peptide_extractor/agentic/schemas.py
+# -------------------------------------------------------------------------------------
+name: openai
+hypothesis: All-OpenAI variant of the gemini reference setup (model comparison).
+
+corpus: dev10
+repeats: 1
+
+extraction:
+  # --- Default model for every agent role --------------------------------------------
+  # FILL IN: the OpenAI model id to test (check https://platform.openai.com/docs/models;
+  # it must be a vision model, tables and figures are sent as images). gpt-5-mini is a placeholder.
+  provider: openai
+  model_name: gpt-5-mini
+  table_provider: openai                      # model for table images (figures follow tables)
+  table_model_name: gpt-5-mini                # FILL IN: same id as model_name (or another vision model)
+
+  # --- Pipeline mode (as in gemini) ---------------------------------------------------
+  agentic: true
+  hybrid_protocol: true
+  tables_as_images: true
+  images_as_images: true
+
+  # --- Rate limits / robustness -------------------------------------------------------
+  delay_seconds: 4
+  max_retries: 2
+  retry_delay: 5.0
+  max_refinement_rounds: 2   # only used when enable_reviewer is true
+
+  agentic_config:
+    enable_reviewer: false
+    figure_derender: true
+    table_split_parts: 2
+    table_split_min_cells: 60
+    # max_parallel_visual_calls: 4   # set lower on OpenAI rate-limit (429) errors
+
+benchmark:
+  apply_assumptions: true
+  synthetic_sampling: false
+  audit: false

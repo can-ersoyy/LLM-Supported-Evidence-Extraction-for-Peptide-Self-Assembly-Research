@@ -61,7 +61,7 @@
 | access to the private `idp-data` repository *(optional)* | `data/` submodule: golden dataset, shared database, experiment outputs | only for golden benchmarks / experiments; without it `data/` starts empty and fills itself |
 | [Ollama](https://ollama.com) *(optional)* | local models for the `hybrid_ollama` / `local_ollama` presets | `gemma4:26b` needs ~18 GB VRAM |
 
-All Python dependencies (LangChain, Google GenAI / Ollama / OpenRouter clients, SQLModel, Alembic, PyMuPDF, spaCy +
+All Python dependencies (LangChain, Google GenAI / Ollama / OpenRouter / OpenAI clients, SQLModel, Alembic, PyMuPDF, spaCy +
 `en_core_sci_sm`, …) are declared in `pyproject.toml` and locked in `uv.lock`; `uv sync` installs them, together with the
 dev tools (pytest, ruff, matplotlib).
 
@@ -99,6 +99,7 @@ uv run python -m peptide_extractor.cli experiment run experiments/presets/quicks
 | `GOOGLE_API_KEY` | Gemini models: relevance screening, extraction, auditing (all presets) |
 | `NCBI_API_KEY`, `SCOPUS_API_KEY`, `OPEN_ALEX_API_KEY` | `search`, `find_abstracts`, `fetch_fulltext` pipeline steps |
 | `OPENROUTER_API_KEY` | only when a config uses `provider: openrouter` |
+| `OPENAI_API_KEY` | only when a config uses `provider: openai` (e.g. `experiments/presets/openai.yaml`) |
 | `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_*` *(optional)* | storing full texts in Azure Blob Storage, and `data/sync_db.py`. Without them full texts are stored locally in `data/cache/xml/` and `data/cache/pdf/` |
 | `DATABASE_URL` *(optional)* | another database than `data/peptide-extractor.db` |
 

@@ -92,7 +92,7 @@ Defined in `src/peptide_extractor/db/paper_metadata.py`:
 
 ### 2.3 LLM Providers
 
-`llm.py` (`LLMController`, `get_chat_model`) wraps LangChain chat models for **Google GenAI** (`google` / `google_genai`), **Ollama** (`ollama`, local/remote via `base_url`), and **OpenRouter**. Ollama calls are streamed through `loop_guard.py`, which aborts degenerate repetition loops and retries/falls back. Small local models need non-zero sampling temperature (greedy decoding makes them loop). See [`docs/project_notes/llm_methods.md`](docs/project_notes/llm_methods.md).
+`llm.py` (`LLMController`, `get_chat_model`) wraps LangChain chat models for **Google GenAI** (`google` / `google_genai`), **Ollama** (`ollama`, local/remote via `base_url`), **OpenRouter**, and **OpenAI** (`openai`, `OPENAI_API_KEY`; strict `json_schema` structured output, no `temperature` sent to reasoning models). Ollama calls are streamed through `loop_guard.py`, which aborts degenerate repetition loops and retries/falls back. Small local models need non-zero sampling temperature (greedy decoding makes them loop). See [`docs/project_notes/llm_methods.md`](docs/project_notes/llm_methods.md).
 
 ---
 
@@ -114,7 +114,7 @@ project/
 │   ├── providers.py               # NCBIProvider, ScopusProvider, EuropePMCProvider, OpenAlexProvider, SemanticScholarProvider
 │   ├── parsers.py                 # JATS/TEI/PDF → Node tree (Root/Section/Paragraph/Sentence/Table/Image), GrobidClient
 │   ├── table_renderer.py          # PyMuPDF cropping of PDF tables/figures from GROBID coords
-│   ├── llm.py                     # LLMController, get_chat_model (Google / Ollama / OpenRouter)
+│   ├── llm.py                     # LLMController, get_chat_model (Google / Ollama / OpenRouter / OpenAI)
 │   ├── loop_guard.py              # Repetition-loop detection for streamed Ollama output
 │   ├── relevance.py               # Abstract screening (screen_papers, bulk_screen_papers)
 │   ├── extraction.py              # Single-pass / factored / direct-PDF / agentic-routed extraction
