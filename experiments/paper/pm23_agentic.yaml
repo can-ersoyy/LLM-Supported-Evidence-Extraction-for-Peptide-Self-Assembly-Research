@@ -1,0 +1,9 @@
+# Paper comparison on pm_test23, step 3 (experiments/paper/README.md).
+# Agentic pipeline, latest version, everything on Gemini 3.5 Flash-Lite (= the `gemini` preset).
+#
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/paper/pm23_agentic.yaml
+name: pm23_agentic
+base: gemini
+hypothesis: Paper comparison, all-Gemini reference (latest agentic pipeline) on the PeptideMiner test set.
+corpus: pm_test23
+repeats: 3

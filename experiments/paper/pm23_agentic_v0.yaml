@@ -1,0 +1,17 @@
+# Paper comparison on pm_test23, step 4 (experiments/paper/README.md).
+# Agentic pipeline as first built (legacy_agentic_v0 settings), run with today's code:
+# tables as images, no figure agent, reviewer/refiner loop on, no figure derender, no table split.
+#
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/paper/pm23_agentic_v0.yaml
+name: pm23_agentic_v0
+base: gemini
+hypothesis: Paper comparison, first agentic version (tables only, reviewer on) on the PeptideMiner test set.
+corpus: pm_test23
+repeats: 3
+
+extraction:
+  images_as_images: false      # no figures sent to the figure agent
+  agentic_config:
+    enable_reviewer: true      # reviewer + refiner loop (max_refinement_rounds: 2, inherited)
+    figure_derender: false
+    table_split_parts: 1       # read each table once

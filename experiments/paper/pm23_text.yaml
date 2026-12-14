@@ -1,0 +1,24 @@
+# Paper comparison on pm_test23, step 6 (experiments/paper/README.md).
+# Not agentic: one LLM call per paper on the parsed text only (tables as GROBID text, no images;
+# extraction_method = text). The simplest baseline.
+#
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/paper/pm23_text.yaml
+name: pm23_text
+hypothesis: Paper comparison, single-pass text-only extraction on the PeptideMiner test set.
+corpus: pm_test23
+repeats: 3
+
+extraction:
+  provider: google
+  model_name: gemini-3.5-flash-lite
+  agentic: false
+  tables_as_images: false
+  images_as_images: false
+  delay_seconds: 4
+  max_retries: 2
+  retry_delay: 5.0
+
+benchmark:
+  apply_assumptions: true
+  synthetic_sampling: false
+  audit: false

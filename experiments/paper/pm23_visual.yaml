@@ -1,0 +1,25 @@
+# Paper comparison on pm_test23, step 5 (experiments/paper/README.md).
+# Not agentic: one LLM call per paper with the parsed text and the cropped table + figure images
+# interleaved where they appear (extraction_method = multimodal_blocks).
+#
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/paper/pm23_visual.yaml
+name: pm23_visual
+hypothesis: Paper comparison, single-pass extraction with table/figure images on the PeptideMiner test set.
+corpus: pm_test23
+repeats: 3
+
+extraction:
+  provider: google
+  model_name: gemini-3.5-flash-lite
+  agentic: false
+  tables_as_images: true
+  images_as_images: true
+  factored_extraction: false   # one call with everything (factored = separate calls per table/figure)
+  delay_seconds: 4
+  max_retries: 2
+  retry_delay: 5.0
+
+benchmark:
+  apply_assumptions: true
+  synthetic_sampling: false
+  audit: false

@@ -13,15 +13,16 @@ uv run python experiments/paper/results.py          # table + quick plots from e
 
 | Step | Spec | Pipeline | Models | Status |
 | :-- | :-- | :-- | :-- | :-- |
-| 1 | `pm23_hybrid_gemma` | Agentic, latest | scout/prose Gemini, tables/figures gemma4:26b | ready |
-| 2 | `pm23_local_gemma` | Agentic, latest | everything gemma4:26b | planned |
-| 3 | `pm23_agentic` | Agentic, latest (= `gemini` preset) | Gemini 3.5 Flash-Lite | planned |
-| 4 | `pm23_agentic_v0` | Agentic, first version (tables as images, no figures, reviewer on) | Gemini 3.5 Flash-Lite | planned |
-| 5 | `pm23_visual` | Single pass, text + table/figure images | Gemini 3.5 Flash-Lite | planned |
-| 6 | `pm23_text` | Single pass, text only | Gemini 3.5 Flash-Lite | planned |
+| 1 | `pm23_agentic` | Agentic, latest (= `gemini` preset) | Gemini 3.5 Flash-Lite | ready |
+| 2 | `pm23_agentic_v0` | Agentic, first version (tables as images, no figures, reviewer on) | Gemini 3.5 Flash-Lite | ready |
+| 3 | `pm23_visual` | Single pass, text + table/figure images | Gemini 3.5 Flash-Lite | ready |
+| 4 | `pm23_text` | Single pass, text only | Gemini 3.5 Flash-Lite | ready |
+| 5 | `pm23_hybrid_gemma` | Agentic, latest | scout/prose Gemini, tables/figures gemma4:26b | ready (needs a free GPU) |
+| 6 | `pm23_local_gemma` | Agentic, latest | everything gemma4:26b | planned |
 
-Gemma steps come first while the shared GPU is available. Until step 3 has run, the results use the single
-earlier `gemini@pm_test23` run for the all-Gemini agentic row.
+The gemma steps need the shared GPU; the first attempt (14.12) was stopped after one paper because the GPU was
+crowded (~10 min per paper). Until step 1 has run, the results use the single earlier `gemini@pm_test23` run
+for the all-Gemini agentic row.
 
 Outputs of `results.py` (repeats: mean ± sample sd of the per-run scores; F1 averaged per run):
 
