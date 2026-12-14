@@ -87,3 +87,20 @@ def test_stereoisomers_stay_separate_but_unspecified_chirality_merges():
     out, _ = sanitize_and_validate_entries(entries, estimate_solvent_ph=False)
     assert len(out) == 1
     assert out[0].chirality == "l"
+
+
+def test_degenerate_huge_number_is_dropped_not_crashing():
+    # A looping model wrote a 3,845-digit incubation_period (PMID 16430299); float() overflowed.
+    huge = int("6" + "0" * 3844)
+    out, report = sanitize_and_validate_entries(
+        [_entry(incubation_period=huge), _entry(sequence="KLVFF", incubation_period=1440)]
+    )
+    by_seq = {e.sequence: e for e in out}
+    assert by_seq["FF"].incubation_period is None
+    assert by_seq["KLVFF"].incubation_period == 1440
+    assert any(i.field == "incubation_period" and i.auto_fixed for i in report.issues)
+
+
+def test_implausible_incubation_period_is_dropped():
+    out, _ = sanitize_and_validate_entries([_entry(incubation_period=1440000000000000)])
+    assert out[0].incubation_period is None

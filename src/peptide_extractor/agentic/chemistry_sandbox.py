@@ -10,6 +10,7 @@ Provides:
 
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from typing import Any
@@ -741,6 +742,23 @@ _PROTECTING_GROUP_TOKENS: frozenset[str] = frozenset(
 )
 
 
+_NUMERIC_FIELDS = ("temperature", "ph", "peptide_concentration", "incubation_period")
+# Largest value kept per field; anything above is a degenerate model output, not a measurement.
+_NUMERIC_LIMITS = {"incubation_period": 10 * 365 * 24 * 60}  # 10 years, in minutes
+
+
+def _is_sane_number(value: object, field_name: str) -> bool:
+    """True if ``value`` converts to a finite float within the field's plausibility limit."""
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return False
+    if not math.isfinite(number):
+        return False
+    limit = _NUMERIC_LIMITS.get(field_name)
+    return limit is None or abs(number) <= limit
+
+
 def sanitize_and_validate_entries(
     entries: Sequence[PeptideLLMEntry],
     aliases: Sequence[PeptideAlias] | None = None,
@@ -771,6 +789,24 @@ def sanitize_and_validate_entries(
     for idx, entry in enumerate(entries):
         data = entry.model_dump()
         raw_seq = (entry.sequence or "").strip()
+
+        # 0. Degenerate numbers: a looping model can emit e.g. a 3,800-digit incubation_period,
+        # which overflows float(). Drop non-finite or absurd values instead of failing the paper.
+        for num_field in _NUMERIC_FIELDS:
+            raw_num = data.get(num_field)
+            if raw_num is None or _is_sane_number(raw_num, num_field):
+                continue
+            data[num_field] = None
+            auto_fixes += 1
+            issues.append(
+                ValidationIssue(
+                    entry_index=idx,
+                    field=num_field,
+                    severity="warning",
+                    message=f"Dropped implausible {num_field} value ({str(raw_num)[:20]}...).",
+                    auto_fixed=True,
+                )
+            )
 
         # 1. Alias resolution (e.g. if table emitted "1a" or "Peptide 2" in sequence field)
         matched_alias = alias_lookup.get(raw_seq.lower()) or alias_lookup.get(raw_seq.upper())

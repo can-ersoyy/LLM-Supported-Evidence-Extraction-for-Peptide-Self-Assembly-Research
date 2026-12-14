@@ -969,7 +969,7 @@ def run_peptide_extraction(
             except Exception as e:
                 session.rollback()
                 failed_paper_ids.append(paper.id)
-                logger.error(f"Failed to extract peptides for paper {paper.id}: {e}")
+                logger.exception(f"Failed to extract peptides for paper {paper.id}: {e}")
 
         if failed_paper_ids:
             logger.warning(
