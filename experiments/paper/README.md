@@ -1,0 +1,30 @@
+# `experiments/paper/`: results for the paper (PeptideMiner test set)
+
+All specs run on `pm_test23`: the 23 papers Yang et al. used to test PeptideMiner, so our numbers sit next to
+their published GPT-3.5 baselines. Each step is one experiment (3 repeats), followed by regenerating the
+table and figures (`docs/paper/figures/`, no LLM calls). Configs without runs are left out of the figures.
+
+```bash
+alias pe="uv run python -m peptide_extractor.cli"
+pe experiment run experiments/paper/<spec>.yaml     # one step
+uv run python experiments/paper/figures.py          # table + figures from everything run so far
+```
+
+| Step | Spec | Pipeline | Models | Status |
+| :-- | :-- | :-- | :-- | :-- |
+| 1 | `pm23_hybrid_gemma` | Agentic, latest | scout/prose Gemini, tables/figures gemma4:26b | ready |
+| 2 | `pm23_local_gemma` | Agentic, latest | everything gemma4:26b | planned |
+| 3 | `pm23_agentic` | Agentic, latest (= `gemini` preset) | Gemini 3.5 Flash-Lite | planned |
+| 4 | `pm23_agentic_v0` | Agentic, first version (tables as images, no figures, reviewer on) | Gemini 3.5 Flash-Lite | planned |
+| 5 | `pm23_visual` | Single pass, text + table/figure images | Gemini 3.5 Flash-Lite | planned |
+| 6 | `pm23_text` | Single pass, text only | Gemini 3.5 Flash-Lite | planned |
+
+Gemma steps come first while the shared GPU is available. Until step 3 has run, the figures use the single
+earlier `gemini@pm_test23` run for the all-Gemini agentic row.
+
+Outputs of `figures.py`:
+
+- `pm23_results.{csv,md,tex}`: one row per config, mean ± sd over repeats; also Condition F1 on `pm_test20`
+  (the 20 papers not shared with dev10, from the same runs), API cost and wall time per paper.
+- `fig_pm23_scores`: Condition precision / recall / F1 per config, PeptideMiner baselines on top.
+- `fig_pm23_cost`: Condition F1 vs API cost per paper (local GPU time is not priced).
