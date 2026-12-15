@@ -198,7 +198,16 @@ Pre-harness diagrams were moved to `data/archive/diagrams_legacy/`.
 
 ## 10. Experiment log
 
-| Experiment | What changed | Result (dev10, 3 repeats) |
+> [!WARNING]
+> **Most rows below are single runs, and the noise band is wider than most of the deltas.**
+> Three repeats of the same commit on dev10 spread 52.1-57.0 Cond F1 (sd 2.5), and on `pm_test23` the
+> agentic preset spread 32.1-54.0 over six repeats. So any delta under about 5 F1 here - `figure_derender`
+> +1.9, `table_glean` 0, `solvent_norm` ~0 - is indistinguishable from noise, and the single-repeat
+> highlights (`figure_curves` 64.0, `gemini@pm_test23` 53.5) do not reproduce. Read this table as a record
+> of what was tried and why, not as measured effect sizes. The repeat-backed numbers are in the two
+> sections below and in `notebooks/`.
+
+| Experiment | What changed | Result (dev10; repeats vary, see warning) |
 | :--- | :--- | :--- |
 | `agentic_baseline` | current agentic + hybrid setup | Cond F1 50.8 (47.1–53.2); None R 62.0 (49.1–69.0); $0.059/paper |
 | `no_reviewer` | `enable_reviewer: false` | Identical metrics (0 golden rows gained/lost); **−23% cost, −39% tokens** |
@@ -211,7 +220,7 @@ Pre-harness diagrams were moved to `data/archive/diagrams_legacy/`.
 | `table_split` | `solvent_norm` + `table_split_parts: 2` for tables with >= 60 cells (2 repeats) | Only 20460796 triggers it: None R 66.2 → 80.7 (dev10), Cond F1 54.6 → 57.7 with a tight range (57.1–58.3), Table recall +7.5; 88 golden rows gained / 11 lost; +10% cost |
 | `figure_curves` | `table_split` + figure prompts: no rows from `T_gel`/melting curves, measured-signal curves (fluorescence/CD/NMR/modulus) or variable-temperature spectra; every figure row needs a `type` (code, 1 repeat, 2026-12-12) | **Cond P 46.5 → 54.6, Cond F1 57.7 → 64.0 (both "better" vs both `table_split` repeats)**; recall within noise (Asm R −2.6, None R +4.9); −16% cost. LLM rows 896 → 751, type-less figure rows 154 → 88. 25391268 F1 68 → 98; lost rows are mostly 29303206's known figure noise (63 / 23 figure rows in the two `table_split` repeats, 23 here) |
 | `sandbox_fixes` | `figure_curves` + sandbox: alias lookup by sequence only if unique, conjugate mass in molar → mg/ml, `H-F-F` keeps His, sodium phosphate → pH 7.4, D/heterochiral/cyclic never deduplicated into L/linear (code; LLM fully cached, $0) | No effect on dev10: 3 rows changed (25068387 `FFKK` no longer borrows a sibling's conjugate). Kept for cleaner data. Not done on purpose: pH 7.0 fallback for organic solvents (the golden rows use pH 7 there: 144 rows) |
-| `gemini@pm_test23` | current `gemini` preset (after `figure_curves` + `sandbox_fixes`) on the held-out `pm_test23`, 1 repeat, vs. `legacy_agentic_hybrid_pm23` | **Cond F1 37.5 → 53.5, Cond P 31.4 → 45.3, None R 6.4 → 56.9**, Asm R 67.1 → 69.7; $0.036/paper; 92 golden rows gained / 31 lost; papers 11 better / 5 worse. `figure_curves` is too strict on heat-stability (16430299: 6 tube rows at 25–90 °C lost) and pH-series figures (22129632: 4 rows lost) |
+| `gemini@pm_test23` | current `gemini` preset (after `figure_curves` + `sandbox_fixes`) on the held-out `pm_test23`, 1 repeat, vs. `legacy_agentic_hybrid_pm23` | Cond F1 37.5 → 53.5, Cond P 31.4 → 45.3, None R 6.4 → 56.9 (**1 repeat, and it does not hold**: 5 repeats scored on `pm_test20` give Cond F1 34.8 ± 4.7, below single-pass text at 40.4 ± 2.3; the 3 dev10 papers inside `pm_test23` were inflating this), Asm R 67.1 → 69.7; $0.036/paper; 92 golden rows gained / 31 lost; papers 11 better / 5 worse. `figure_curves` is too strict on heat-stability (16430299: 6 tube rows at 25–90 °C lost) and pH-series figures (22129632: 4 rows lost) |
 
 Speed changes (no effect on results; same cache keys): table/figure calls of a paper run in parallel and are merged
 in input order; GROBID TEI is cached in the experiment cache (`text_cache` table); `delay_seconds` is skipped for

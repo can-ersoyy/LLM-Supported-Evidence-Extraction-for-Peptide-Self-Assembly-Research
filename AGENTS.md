@@ -144,8 +144,7 @@ project/
     ├── project_notes/             # *** Technical reference docs (see §8) ***
     ├── personal_notes/            # plan.md, journal.md, paper-retrieval / golden-dataset / extraction notes
     ├── seminar_notes/             # Weekly seminar notes
-    ├── presentations/, system_design/, diagram_scripts/
-    └── audit_report_v3.{md,csv}
+    └── presentations/, system_design/, diagram_scripts/
 ```
 
 ---
