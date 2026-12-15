@@ -7,7 +7,6 @@ repo_name: can-ersoyy/LLM-Supported-Evidence-Extraction-for-Peptide-Self-Assembl
 
 docs_dir: docs
 exclude_docs: |
-  audit_report_v3.*
   diagram_scripts/
   evaluation-docs/
   personal_notes/

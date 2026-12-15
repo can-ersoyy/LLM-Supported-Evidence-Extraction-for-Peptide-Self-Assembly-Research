@@ -128,7 +128,6 @@ project/
 │   ├── azure_storage.py           # Blob upload/download with local caching
 │   ├── schemas.py                 # Relevance schemas (RelevanceResult, BulkRelevanceResults)
 │   ├── env.py, logging_utils.py, utils.py
-│   ├── old_prompts.py             # Archived prompts (not used by the live pipeline)
 │   └── db/                        # SQLModel tables (see §4.2) + database.py (engine/sessions)
 ├── tests/                         # pytest suite (one test_*.py per module)
 ├── experiments/                   # Experiment specs: presets/ (ready to run), history/, scripts/, prices.yaml (see its README)

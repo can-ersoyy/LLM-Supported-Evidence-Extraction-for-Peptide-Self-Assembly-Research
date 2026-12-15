@@ -17,7 +17,13 @@ from peptide_extractor.relevance import (
     RelevanceResult,
     screen_papers,
 )
-from peptide_extractor.old_prompts import RELEVANCE_SYSTEM_PROMPT_GOLDEN_BENCHMARK as SYSTEM_PROMPT_GOLDEN_BENCHMARK
+
+# An arbitrary system prompt. These tests check the screening plumbing, not the
+# wording, so any non-empty string does; the live prompts are in relevance.py.
+SYSTEM_PROMPT_GOLDEN_BENCHMARK = (
+    "You are an expert in scientific paper reading and computational biology. "
+    "Decide whether an abstract reports experimental peptide self-assembly."
+)
 
 
 @pytest.fixture

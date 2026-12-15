@@ -17,7 +17,6 @@ uv run python experiments/paper/results.py          # table + quick plots from e
 | 2 | `pm23_agentic_v0` | Agentic, first version (tables as images, no figures, reviewer on) | Gemini 3.5 Flash-Lite | done 14.12: 3 fresh repeats (`--cache refresh`) |
 | 3 | `pm23_visual` | Single pass, text + table/figure images | Gemini 3.5 Flash-Lite | done 14.12: 3 fresh repeats (`--cache refresh`) |
 | 4 | `pm23_text` | Single pass, text only | Gemini 3.5 Flash-Lite | done 14.12: 3 fresh repeats (`--cache refresh`) |
-| 5 | `pm23_hybrid_gemma` | Agentic, latest | scout/prose Gemini, tables/figures gemma4:26b | ready (needs a free GPU) |
 | 6 | `pm23_local_gemma` | Agentic, latest | everything gemma4:26b | planned |
 
 The gemma steps need the shared GPU; the first attempt (14.12) was stopped after one paper because the GPU was

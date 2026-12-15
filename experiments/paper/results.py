@@ -75,7 +75,6 @@ CONFIGS = [
     Config(("pm23_agentic_v0",), "Agentic, first version", "Gemini 3.5 Flash-Lite", "gemini"),
     # Until pm23_agentic has run, use the single earlier run of the same preset.
     Config(("pm23_agentic", "gemini@pm_test23"), "Agentic, latest", "Gemini 3.5 Flash-Lite", "gemini"),
-    Config(("pm23_hybrid_gemma",), "Agentic, latest", "Gemini (text) + gemma4 26B (visual)", "hybrid"),
     Config(("pm23_local_gemma",), "Agentic, latest", "gemma4 26B (local)", "local"),
 ]
 BASELINES = {

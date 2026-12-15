@@ -10,7 +10,7 @@ ROOT = Path(__file__).parent.parent
 SRC = ROOT / "src"
 PKG = SRC / "peptide_extractor"
 
-SKIP_MODULES = {"old_prompts"}
+SKIP_MODULES: set[str] = set()
 
 for path in sorted(PKG.rglob("*.py")):
     module_path = path.relative_to(SRC).with_suffix("")
