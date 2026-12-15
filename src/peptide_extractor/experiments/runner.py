@@ -92,6 +92,26 @@ def estimate_cost(usage: dict[str, Any], prices: dict[str, dict[str, float]]) ->
     return total
 
 
+def cost_by_phase(
+    usage: dict[str, Any], prices: Optional[dict[str, dict[str, float]]] = None
+) -> dict[str, Optional[float]]:
+    """Split a run's usage into extraction and audit cost (USD).
+
+    ``audit_run`` records its stages under ``audit:<stage>`` keys, so a run that was audited
+    carries both phases in one ``usage_json``. ``cost_usd`` on the run covers extraction only
+    (it is written before any audit), so audit cost has to be derived here. Keeping them apart
+    matters for reporting: extraction is what a new paper costs, auditing is a one-off
+    evaluation cost that production runs never pay.
+    """
+    prices = _load_prices() if prices is None else prices
+    extraction = {k: v for k, v in usage.items() if not k.startswith("audit:")}
+    audit = {k: v for k, v in usage.items() if k.startswith("audit:")}
+    return {
+        "extraction": estimate_cost(extraction, prices) if extraction else None,
+        "audit": estimate_cost(audit, prices) if audit else None,
+    }
+
+
 def _new_run_identifier(session: Session) -> int:
     rid = int(time.time())
     while (
@@ -382,6 +402,7 @@ def audit_run(
     provider: str = "google_genai",
     model_name: str = "gemini-3.5-flash-lite",
     force: bool = False,
+    max_unmatched_per_pmid: Optional[int] = 10,
     cache_path: Path = CACHE_PATH,
 ) -> ExtractionRun:
     """Run the golden disagreement audit (LLM calls) unless audits exist, then rescore.
@@ -410,6 +431,7 @@ def audit_run(
                 force_reaudit=force,
                 provider=provider,
                 model_name=model_name,
+                max_unmatched_per_pmid=max_unmatched_per_pmid,
                 min_similarity=settings.min_similarity,
                 synthetic_sampling=settings.synthetic_sampling,
             )

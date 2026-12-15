@@ -217,6 +217,26 @@ Speed changes (no effect on results; same cache keys): table/figure calls of a p
 in input order; GROBID TEI is cached in the experiment cache (`text_cache` table); `delay_seconds` is skipped for
 papers that made no live LLM call.
 
+### dev10 baseline with repeats (2026-12-15)
+
+3 fresh repeats of preset `gemini` (runs 1797338743 / 1797339135 / 1797339616), then
+`experiment audit gemini --max-unmatched 0`. Shown in `notebooks/dev10.ipynb`.
+
+| metric | raw (3 repeats) | audit-adjusted |
+| :-- | :-- | :-- |
+| Condition P | 48.7 ± 1.9 | 59.3 ± 2.2 |
+| Condition R | 62.2 ± 3.2 | 67.1 ± 3.1 |
+| Condition F1 | **54.6 ± 2.5** | **62.9 ± 2.6** |
+| None R | 67.1 ± 8.6 | 73.2 ± 8.2 |
+
+- **The `figure_curves` / `gemini` dev10 figure of 64.0 above is a single repeat and does not reproduce**
+  (fresh repeats: 54.8 / 52.1 / 57.0). Use 54.6 ± 2.5 as the dev10 baseline.
+- Dropping the per-paper audit cap (`--max-unmatched 0`) matters: judging all 1040 unmatched rows gives
+  35 % `valid_uncurated_in_golden`, where the earlier capped audits (10 per paper) reported 52–63 %.
+  Per-paper valid share runs from 11 % (20460796) to 100 % (25391268).
+- Cost: auditing roughly doubles a run ($0.055/paper extraction + $0.055/paper audit); `cost_by_phase()`
+  splits them, since `cost_usd` covers extraction only.
+
 ### Paper runs on `pm_test23` (2026-12-14, fresh repeats)
 
 Specs in `experiments/paper/`, table and spread from `experiments/paper/results.py` (outputs in

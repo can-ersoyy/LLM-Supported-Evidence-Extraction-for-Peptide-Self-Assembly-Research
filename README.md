@@ -11,7 +11,7 @@
 ## Documentation Index
 
 ### Results
-- **[Results notebook](notebooks/results.ipynb)**: main results vs PeptideMiner, run-to-run spread, per-paper and per-source breakdown, cost.
+- **[Results notebooks](notebooks/)**: `results.ipynb` (pm_test20, vs PeptideMiner) and `dev10.ipynb` (development set, raw vs audit-adjusted).
 
 ### System & Technical Guides
 - **[System Design & Pipeline Architecture](docs/project_notes/architecture.md)**:

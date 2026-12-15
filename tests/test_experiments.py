@@ -433,3 +433,19 @@ def test_golden_preflight(session, tmp_path, monkeypatch):
     session.add(PaperContent(paper_id=2, format="xml", source="pmc", blob_url="xml/ncbi/PMC2.xml.gz"))
     session.commit()
     check_golden_data(session, ["11", "22"], "smoke2")  # no exception
+
+
+def test_cost_by_phase_splits_extraction_and_audit():
+    """Audit stages are recorded as 'audit:<stage>' and must be priced separately."""
+    from peptide_extractor.experiments.runner import cost_by_phase
+
+    prices = {"m": {"input_per_mtok": 1.0, "output_per_mtok": 10.0}}
+    usage = {
+        "extract": {"calls": 2, "models": ["m"], "input_tokens": 1_000_000, "output_tokens": 0},
+        "audit:adjudicate": {"calls": 5, "models": ["m"], "input_tokens": 0, "output_tokens": 100_000},
+    }
+    out = cost_by_phase(usage, prices)
+    assert out["extraction"] == pytest.approx(1.0)
+    assert out["audit"] == pytest.approx(1.0)
+    # A run that was never audited reports no audit cost at all.
+    assert cost_by_phase({"extract": usage["extract"]}, prices)["audit"] is None

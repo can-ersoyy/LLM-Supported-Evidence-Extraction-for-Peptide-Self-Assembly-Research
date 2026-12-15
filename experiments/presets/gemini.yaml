@@ -5,7 +5,8 @@
 #
 #   Needs:   GOOGLE_API_KEY in .env, GROBID running (docker compose up -d grobid)
 #   Run:     uv run python -m peptide_extractor.cli experiment run experiments/presets/gemini.yaml
-#   Result:  dev10 condition F1 ~64.0 (1 repeat, figure_curves), ~$0.056 per paper, ~5 min per dev10 repeat
+#   Result:  dev10 condition F1 54.6 +- 2.5 (3 repeats, 15.12.2026), ~$0.055 per paper, ~6 min per repeat
+#            (the older '64.0' was a single lucky repeat; see notebooks/dev10.ipynb)
 #            (fresh; a fully cached re-run takes under a minute and costs $0)
 #
 # Same settings as history/gemini/table_split.yaml (identical spec hash, so it reuses that

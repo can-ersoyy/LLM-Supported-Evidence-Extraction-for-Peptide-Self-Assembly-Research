@@ -163,7 +163,10 @@ def rescore_cmd(selector):
 @click.option("--provider", default="google_genai", show_default=True)
 @click.option("--model", "model_name", default="gemini-3.5-flash-lite", show_default=True)
 @click.option("--force", is_flag=True, help="Re-audit even if audits exist for the run.")
-def audit_cmd(selector, provider, model_name, force):
+@click.option("--max-unmatched", "max_unmatched", default=10, show_default=True,
+              help="Unmatched LLM rows audited per paper; 0 = all of them (needed for an unbiased "
+                   "precision adjustment: the cap under-samples exactly the papers with most extra rows).")
+def audit_cmd(selector, provider, model_name, force, max_unmatched):
     """Audit golden disagreements (LLM calls; existing audits reused unless --force), then rescore."""
     from peptide_extractor.db.database import get_session_context, init_db
     from peptide_extractor.experiments.compare import select_runs
@@ -174,7 +177,8 @@ def audit_cmd(selector, provider, model_name, force):
     with get_session_context() as s:
         ids = [r.run_identifier for r in select_runs(s, selector).runs]
     for rid in ids:
-        audit_run(rid, provider=provider, model_name=model_name, force=force)
+        audit_run(rid, provider=provider, model_name=model_name, force=force,
+                  max_unmatched_per_pmid=max_unmatched or None)
         click.echo(f"audited + rescored {rid}")
 
 
