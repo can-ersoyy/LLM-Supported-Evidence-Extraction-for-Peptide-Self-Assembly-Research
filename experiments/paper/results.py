@@ -1,4 +1,4 @@
-"""Working results on the PeptideMiner test set (pm_test23): summary table + quick-look plots.
+"""Paper results on the PeptideMiner test set without the 3 dev10 papers (pm_test20): table + plots.
 
 Not paper-ready output: for looking at results after each step of experiments/paper/README.md.
 No LLM calls: reads the extraction_run table (and the golden rows) from the DB. Configs without
@@ -15,19 +15,20 @@ Replayed repeats: a repeat whose LLM calls came mostly from the cache (> 50 %) r
 instead of sampling a new one. When a config also has fresh repeats, replayed ones are left out of
 every statistic (listed in the notes) so they don't count the same sample twice.
 
-Spread (pm23_spread.*): per config and metric, n, mean, sd, min, max, and a 95 % bootstrap CI that
+Every run ran on all 23 papers (pm_test23); it is rescored here on the 20 that are not in dev10.
+
+Spread (pm20_spread.*): per config and metric, n, mean, sd, min, max, and a 95 % bootstrap CI that
 resamples papers (with replacement) and recomputes each run's pooled metric from per-paper row
 counts, averaged over runs. The CI therefore covers both which papers are in the test set and
-run-to-run noise. Sensitivity metrics drop the papers in SENSITIVITY_DROP (one figure there holds
-40 of the 109 golden `none` rows and drives most of the none-recall spread).
+run-to-run noise.
 
 Outputs:
-    pm23_results.csv / .md   one row per config (+ Condition F1 on pm_test20, cost and time per paper)
-    pm23_spread.csv / .md    mean, sd, min–max and bootstrap CI per config and metric
-    pm23_paper_spread.md     per paper: matched rows across repeats, share of the run-to-run variance
-    pm23_scores.png          Condition precision / recall / F1 per config (whiskers: ±1 sd)
-    pm23_repeats.png         every repeat as a dot: stable vs noisy metrics
-    pm23_cost.png            Condition F1 vs API cost per paper
+    pm20_results.csv / .md   one row per config (+ cost and time per paper)
+    pm20_spread.csv / .md    mean, sd, min–max and bootstrap CI per config and metric
+    pm20_paper_spread.md     per paper: matched rows across repeats, share of the run-to-run variance
+    pm20_scores.png          Condition precision / recall / F1 per config (whiskers: ±1 sd)
+    pm20_repeats.png         every repeat as a dot: stable vs noisy metrics
+    pm20_cost.png            Condition F1 vs API cost per paper
 """
 
 from __future__ import annotations
@@ -40,27 +41,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
-import matplotlib
+import matplotlib.pyplot as plt
+from sqlmodel import select
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-from sqlmodel import select  # noqa: E402
-
-from peptide_extractor.db.database import get_session_context, init_db  # noqa: E402
-from peptide_extractor.db.extraction_run import ExtractionRun, ExtractionRunStatus  # noqa: E402
-from peptide_extractor.experiments.corpora import CORPORA  # noqa: E402
-from peptide_extractor.experiments.scoring import load_entries, score_entries, score_run  # noqa: E402
-from peptide_extractor.experiments.spec import BenchmarkSettings  # noqa: E402
-from peptide_extractor.golden_benchmark import load_peptideminer_paper_baselines  # noqa: E402
+from peptide_extractor.db.database import get_session_context, init_db
+from peptide_extractor.db.extraction_run import ExtractionRun, ExtractionRunStatus
+from peptide_extractor.experiments.corpora import CORPORA
+from peptide_extractor.experiments.scoring import load_entries, score_entries, score_run
+from peptide_extractor.experiments.spec import BenchmarkSettings
+from peptide_extractor.golden_benchmark import load_peptideminer_paper_baselines
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = Path(__file__).resolve().parent / "results"
-CORPUS = "pm_test23"
+CORPUS = "pm_test20"  # pm_test23 without the 3 papers shared with dev10
 PMIDS = CORPORA[CORPUS]
-PMIDS_20 = CORPORA["pm_test20"]
 SETTINGS = BenchmarkSettings()  # same scoring as every spec (apply_assumptions, no synthetic sampling)
 REPLAYED_CACHE_SHARE = 0.5  # repeats with more cached calls than this replay an earlier run
-SENSITIVITY_DROP = ("25391268",)  # FF phase-diagram paper: 40 of the 109 golden none rows
 N_BOOT = 2000
 
 
@@ -151,19 +147,11 @@ def _pooled(counts: dict[str, dict], pmids) -> dict[str, Optional[float]]:
     }
 
 
-def _add_sensitivity(row: Row, counts: dict[str, dict]) -> None:
-    kept = [p for p in PMIDS if p not in SENSITIVITY_DROP]
-    pooled = _pooled(counts, kept)
-    _add(row, "condition_f1_sens", pooled["condition_f1"])
-    _add(row, "none_recall_sens", pooled["none_recall"])
-
-
 def collect() -> list[Row]:
     init_db()
     rows: list[Row] = []
     with get_session_context() as s:
         manual, _ = load_entries(s, -1, PMIDS)
-        manual_20 = [m for m in manual if m.pmid in PMIDS_20]
         for label, entries in load_peptideminer_paper_baselines().items():
             method, model = BASELINES.get(label, (label, ""))
             row = Row(method, model, "baseline", label)
@@ -172,9 +160,6 @@ def collect() -> list[Row]:
             for k, v in score.metrics.items():
                 _add(row, k, v)
             row.papers.append(_paper_counts(score.per_pmid))
-            _add_sensitivity(row, row.papers[-1])
-            f1_20 = score_entries(manual_20, [e for e in entries if e.pmid in PMIDS_20], SETTINGS)
-            _add(row, "condition_f1_pm20", f1_20.metrics["condition_f1"])
             rows.append(row)
 
         for cfg in CONFIGS:
@@ -200,7 +185,8 @@ def collect() -> list[Row]:
                 runs = [r for r in runs if not replayed(r)]
             for r in runs:
                 row.run_ids.append(r.run_identifier)
-                for k, v in json.loads(r.metrics_json or "{}").items():
+                score = score_run(s, r.run_identifier, PMIDS, SETTINGS)  # rescored on CORPUS
+                for k, v in score.metrics.items():
                     _add(row, k, v)
                 n_papers = len(json.loads(r.pmids_json or "[]")) or len(PMIDS)
                 _add(row, "cost_per_paper", r.cost_usd / n_papers if r.cost_usd is not None else None)
@@ -212,9 +198,7 @@ def collect() -> list[Row]:
                 _add(row, "minutes_per_paper", minutes)
                 calls = r.n_llm_calls or 0
                 _add(row, "cached_share", (r.n_cache_hits or 0) / calls if calls else None)
-                _add(row, "condition_f1_pm20", score_run(s, r.run_identifier, PMIDS_20, SETTINGS).metrics["condition_f1"])
-                row.papers.append(_paper_counts(score_run(s, r.run_identifier, PMIDS, SETTINGS).per_pmid))
-                _add_sensitivity(row, row.papers[-1])
+                row.papers.append(_paper_counts(score.per_pmid))
             rows.append(row)
     return rows
 
@@ -248,14 +232,14 @@ def _minutes(row: Row) -> str:
 
 
 def write_table(rows: list[Row]) -> None:
-    headers = ["Method", "Model", "n"] + [h for _, h in METRICS] + ["Cond F1 (pm20)", "$/paper", "min/paper"]
+    headers = ["Method", "Model", "n"] + [h for _, h in METRICS] + ["$/paper", "min/paper"]
     table = [
         [r.method, r.model, str(r.n) if r.family != "baseline" else "–"]
         + [_pct(r, k) for k, _ in METRICS]
-        + [_pct(r, "condition_f1_pm20"), _cost(r), _minutes(r)]
+        + [_cost(r), _minutes(r)]
         for r in rows
     ]
-    with (OUT / "pm23_results.csv").open("w", newline="") as f:
+    with (OUT / "pm20_results.csv").open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(headers + ["experiment", "run_ids"])
         for r, line in zip(rows, table):
@@ -264,7 +248,7 @@ def write_table(rows: list[Row]) -> None:
     md = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
     md += ["| " + " | ".join(line) + " |" for line in table]
     note = (
-        "\nValues in %: mean ± sample sd over n independent runs, each scored on its own (F1 averaged per run). pm20 = pm_test23 without the 3 papers shared with dev10. "
+        "\nValues in %: mean ± sample sd over n independent runs, each scored on its own (F1 averaged per run). Scored on pm_test20 = pm_test23 without the 3 papers shared with dev10. "
         "$/paper = Gemini API cost (local GPU time not priced). * = most calls served from the LLM cache, "
         "so the time is not a fresh-run time."
     )
@@ -274,7 +258,7 @@ def write_table(rows: list[Row]) -> None:
                 f" {r.experiment}: replayed repeat(s) {', '.join(map(str, r.replayed_run_ids))} "
                 "(served from the cache) left out."
             )
-    (OUT / "pm23_results.md").write_text("\n".join(md) + "\n" + note + "\n")
+    (OUT / "pm20_results.md").write_text("\n".join(md) + "\n" + note + "\n")
     print("\n".join(md) + note)
 
 
@@ -283,11 +267,7 @@ def write_table(rows: list[Row]) -> None:
 # --------------------------------------------------------------------------------------------
 
 # Metrics in the spread table; the pooled ones also get a bootstrap CI over papers.
-SPREAD_METRICS = METRICS + [
-    ("condition_f1_pm20", "Cond F1 (pm20)"),
-    ("condition_f1_sens", f"Cond F1 (w/o {', '.join(SENSITIVITY_DROP)})"),
-    ("none_recall_sens", f"None R (w/o {', '.join(SENSITIVITY_DROP)})"),
-]
+SPREAD_METRICS = METRICS
 BOOT_KEYS = {"condition_precision", "condition_recall", "condition_f1", "none_recall", "assembling_recall"}
 
 
@@ -334,7 +314,7 @@ def write_spread(rows: list[Row]) -> None:
                 f"{100 * min(v):.1f}", f"{100 * max(v):.1f}",
                 "–" if ci is None else f"{100 * ci[0]:.1f}–{100 * ci[1]:.1f}",
             ])
-    with (OUT / "pm23_spread.csv").open("w", newline="") as f:
+    with (OUT / "pm20_spread.csv").open("w", newline="") as f:
         w = csv.writer(f)
         w.writerow(headers)
         w.writerows(lines)
@@ -344,11 +324,10 @@ def write_spread(rows: list[Row]) -> None:
         "\nValues in %. n = fresh repeats (replayed repeats left out). sd = sample sd of the per-run "
         f"scores. CI: {N_BOOT} bootstrap resamples of the {len(PMIDS)} papers, each run's pooled metric "
         "recomputed from per-paper row counts and averaged over runs; it covers test-set sampling and "
-        "run-to-run noise. Baselines are one fixed prediction set, so their CI is papers only. "
-        f"w/o {', '.join(SENSITIVITY_DROP)}: same runs without that paper."
+        "run-to-run noise. Baselines are one fixed prediction set, so their CI is papers only."
     )
-    (OUT / "pm23_spread.md").write_text("\n".join(md) + "\n" + note + "\n")
-    print(f"  wrote {OUT / 'pm23_spread.md'}")
+    (OUT / "pm20_spread.md").write_text("\n".join(md) + "\n" + note + "\n")
+    print(f"  wrote {OUT / 'pm20_spread.md'}")
 
 
 def write_paper_spread(rows: list[Row]) -> None:
@@ -390,8 +369,8 @@ def write_paper_spread(rows: list[Row]) -> None:
         "Share of variance: this paper's variance of matched rows across repeats over the sum of all "
         "papers' variances (covariance between papers ignored). Sorted by that share."
     )
-    (OUT / "pm23_paper_spread.md").write_text("\n".join(out) + "\n" + note + "\n")
-    print(f"  wrote {OUT / 'pm23_paper_spread.md'}")
+    (OUT / "pm20_paper_spread.md").write_text("\n".join(out) + "\n" + note + "\n")
+    print(f"  wrote {OUT / 'pm20_paper_spread.md'}")
 
 
 
@@ -432,12 +411,14 @@ def _label(r: Row) -> str:
 
 
 def _save(fig, stem: str) -> None:
+    if fig is None:
+        return
     fig.savefig(OUT / f"{stem}.png")
     plt.close(fig)
     print(f"  wrote {OUT / stem}.png")
 
 
-def plot_scores(rows: list[Row]) -> None:
+def plot_scores(rows: list[Row]):
     """Dot plot: one line per config, precision / recall / F1 with sd whiskers."""
     series = [
         ("condition_precision", "Precision", BLUE, "o", 0.22),
@@ -466,16 +447,16 @@ def plot_scores(rows: list[Row]) -> None:
     ax.set_xlabel("Condition-level score (%)")
     _style(ax, "x")
     ax.legend(loc="lower center", bbox_to_anchor=(0.4, 1.0), ncol=3, handletextpad=0.2, columnspacing=1.0)
-    _save(fig, "pm23_scores")
+    return fig
 
 
-def plot_repeats(rows: list[Row]) -> None:
+def plot_repeats(rows: list[Row]):
     """One panel per metric, one dot per repeat: which metrics are stable and which are not."""
     keys = [("sequence_f1", "Seq F1"), ("assembling_recall", "Asm R"), ("none_recall", "None R"),
             ("condition_f1", "Cond F1")]
     ours = [r for r in rows if r.family != "baseline" and r.run_ids]
     if not ours:
-        return
+        return None
     fig, axes = plt.subplots(1, len(keys), figsize=(7.5, 0.45 * len(ours) + 1.0), sharey=True)
     ys = list(range(len(ours)))[::-1]
     for ax, (key, name) in zip(axes, keys):
@@ -499,10 +480,10 @@ def plot_repeats(rows: list[Row]) -> None:
     fig.subplots_adjust(wspace=0.12)
     fig.text(0.5, -0.08, "Score (%): dots = repeats, bar = mean, dashed = PeptideMiner fine-tuned",
              ha="center", fontsize=7, color=INK2)
-    _save(fig, "pm23_repeats")
+    return fig
 
 
-def plot_cost(rows: list[Row]) -> None:
+def plot_cost(rows: list[Row]):
     """Condition F1 vs API cost per paper; published baselines (no cost) as reference lines."""
     fig, ax = plt.subplots(figsize=(6, 4))
     ours = [r for r in rows if r.family != "baseline" and r.mean("cost_per_paper") is not None]
@@ -529,7 +510,7 @@ def plot_cost(rows: list[Row]) -> None:
     ax.set_xlabel("API cost per paper (US cents)")
     ax.set_ylabel("Condition F1 (%)")
     _style(ax, "y")
-    _save(fig, "pm23_cost")
+    return fig
 
 
 def main() -> None:
@@ -538,10 +519,13 @@ def main() -> None:
     write_table(rows)
     write_spread(rows)
     write_paper_spread(rows)
-    plot_scores(rows)
-    plot_repeats(rows)
-    plot_cost(rows)
+    _save(plot_scores(rows), "pm20_scores")
+    _save(plot_repeats(rows), "pm20_repeats")
+    _save(plot_cost(rows), "pm20_cost")
 
 
 if __name__ == "__main__":
+    import matplotlib
+
+    matplotlib.use("Agg")
     main()

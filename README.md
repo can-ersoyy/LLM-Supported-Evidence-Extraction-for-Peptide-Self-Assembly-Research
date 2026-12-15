@@ -10,6 +10,9 @@
 
 ## Documentation Index
 
+### Results
+- **[Results notebook](notebooks/results.ipynb)**: main results vs PeptideMiner, run-to-run spread, per-paper and per-source breakdown, cost.
+
 ### System & Technical Guides
 - **[System Design & Pipeline Architecture](docs/project_notes/architecture.md)**:
   - [End-to-End Pipeline Flow](docs/project_notes/architecture.md#1-end-to-end-pipeline-flow)

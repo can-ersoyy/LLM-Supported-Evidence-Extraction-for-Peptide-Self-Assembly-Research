@@ -22,3 +22,5 @@ samples
 manual_pdfs
 carbon-report.md
 site/
+.ipynb_checkpoints/
+__pycache__/

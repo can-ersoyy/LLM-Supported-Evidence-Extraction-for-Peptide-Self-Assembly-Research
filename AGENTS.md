@@ -132,6 +132,7 @@ project/
 │   └── db/                        # SQLModel tables (see §4.2) + database.py (engine/sessions)
 ├── tests/                         # pytest suite (one test_*.py per module)
 ├── experiments/                   # Experiment specs: presets/ (ready to run), history/, scripts/, prices.yaml (see its README)
+├── notebooks/                     # results.ipynb: paper results in one notebook (committed with outputs)
 ├── data/                          # Git submodule (idp-data)
 │   ├── peptide-extractor.db       # Primary SQLite DB (Alembic-managed)
 │   ├── sync_db.py                 # Pull/push the DB to Azure Blob Storage
@@ -187,7 +188,7 @@ The golden dataset (`data/golden_dataset_final.csv`) has 19 columns: `sequence, 
 
 ### 4.3 Benchmark corpora (`experiments/corpora.py`)
 
-`dev10` (fast iteration set, 530 golden rows), `pm_test23` (held-out PeptideMiner test set), and the 2-paper `smoke2`, `visual2`, `prose2`. An inline comma-separated PMID list also works.
+`dev10` (development set, 530 golden rows: the only set used to improve the pipeline), `pm_test23` (PeptideMiner test set, 23 papers; runs go here), `pm_test20` (`pm_test23` without the 3 papers shared with `dev10`: **the set we report**), and the 2-paper `smoke2`, `visual2`, `prose2`. An inline comma-separated PMID list also works.
 
 ---
 
@@ -253,7 +254,7 @@ Implemented: NCBI/Scopus/Europe PMC/OpenAlex providers, abstract screening, full
 
 Active work (see `docs/project_notes/experiment_harness.md` §10–11, `docs/personal_notes/plan.md`, and the latest `docs/seminar_notes/`):
 
-- Improving agentic extraction quality on `dev10` / `pm_test23` (current Gemini reference: preset `gemini` = `table_split`).
+- Improving agentic extraction quality on `dev10` (current Gemini reference: preset `gemini` = `table_split`); paper results on `pm_test20` in `notebooks/results.ipynb`.
 - Running the agentic pipeline on **local models** via Ollama (e.g. `gemma4:26b`; presets `hybrid_ollama` / `local_ollama`, history in `experiments/history/ollama/`, `experiments/scripts/`): sampling settings, loop guard, mixed local/Gemini role assignments.
 - Recovering missed `none` (non-assembling) rows, especially from figures and large screening tables.
 
@@ -266,15 +267,16 @@ Active work (see `docs/project_notes/experiment_harness.md` §10–11, `docs/per
 > 2. **Production Code in `src/peptide_extractor/`**: Parsers, providers, schemas, and models belong in `src/peptide_extractor/` with dedicated unit tests in `tests/`. Do not add ad-hoc scratch directories to the repository root.
 > 3. **Always Use Alembic for Database Changes**: Any change to tables or fields in `src/peptide_extractor/db/` requires an Alembic revision and `alembic upgrade head`.
 > 4. **Evaluate Extraction Changes with the Experiment Harness**: one spec per change, smoke-check on `smoke2`, compare with `experiment diff`; don't trust differences marked `~noise`.
-> 5. **Respect External API Rate Limits**:
+> 5. **Improve Only on `dev10`**: develop, diagnose and validate pipeline changes on `dev10` (and its subsets) only. `pm_test23` runs are for reporting (on `pm_test20`); no per-paper error analysis or fixes motivated by test papers. A crash on a test paper gets a robustness fix only.
+> 6. **Respect External API Rate Limits**:
 >    - NCBI Entrez: always supply `api_key`, batch 100–150 IDs per request, sleep `0.1–0.2 s` between calls.
 >    - Europe PMC: cursor pagination with delays.
 >    - LLM APIs: honour `delay_seconds` / `max_parallel_visual_calls`; reuse the LLM cache instead of re-paying calls.
-> 6. **Preserve Biochemical Conventions**:
+> 7. **Preserve Biochemical Conventions**:
 >    - Sequences are strictly uppercase single-letter codes (`A-Z`).
 >    - Target oligopeptides are 4–20 residues (benchmark data may include di-/tri-peptides).
 >    - Keep $N$-/$C$-terminal modifications separate from the sequence itself.
-> 7. **Ground LLM Extractions in Evidence**: every extracted `PeptideEntry` must carry an `evidence_span` pointing to node IDs (section / paragraph / sentence / table / figure) in the parsed paper, for full auditability.
+> 8. **Ground LLM Extractions in Evidence**: every extracted `PeptideEntry` must carry an `evidence_span` pointing to node IDs (section / paragraph / sentence / table / figure) in the parsed paper, for full auditability.
 
 ---
 
