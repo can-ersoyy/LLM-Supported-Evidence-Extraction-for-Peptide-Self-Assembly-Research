@@ -246,27 +246,27 @@ papers that made no live LLM call.
 - Cost: auditing roughly doubles a run ($0.055/paper extraction + $0.055/paper audit); `cost_by_phase()`
   splits them, since `cost_usd` covers extraction only.
 
-### Paper runs on `pm_test23` (2026-12-14, fresh repeats)
+### `pm_test20` benchmark (the numbers we report)
 
-Specs in `experiments/paper/`, table and spread from `experiments/paper/results.py` (outputs in
-`experiments/paper/results/`). All Gemini 3.5 Flash-Lite, LLM calls fresh (no cache replay; the replayed repeat 0 of
-`pm23_agentic` is left out). `pm_test20` = `pm_test23` without the 3 papers shared with dev10 (25068387, 25391268,
-25694059), i.e. the papers the pipeline was never tuned on.
+Methods, pinned runs and pipeline versions: `experiments/benchmark_pm20/methods.yaml`; audits:
+`audits.yaml`; table and spread: `experiments/benchmark_pm20/results.py`; `notebooks/results.ipynb`. The runs were
+made on `pm_test23` on 2026-12-14 (Gemini 3.5 Flash-Lite, fresh LLM calls, commit 8b19caf) and are scored on
+`pm_test20` = `pm_test23` without the 3 papers shared with dev10 (25068387, 25391268, 25694059). 3 repeats per method.
 
-| Config (spec) | n | pm23 Cond F1 | pm20 Cond P / R / F1 | pm20 Asm R | $/paper |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| Single pass, text only (`pm23_text`) | 3 | 35.4 ± 2.5 | 44.4 / 37.1 / 40.4 | 45.6 | 0.011 |
-| Single pass, text + images (`pm23_visual`) | 3 | 36.2 ± 0.6 | 46.8 / 37.1 / 41.4 | 47.5 | 0.013 |
-| Agentic, first version (`pm23_agentic_v0`) | 3 | 30.0 ± 0.8 | 35.8 / 33.0 / 34.3 | 41.9 | 0.027 |
-| Agentic, latest (`pm23_agentic` = `gemini` preset) | 5 | 41.9 ± 7.1 | 27.8 / 46.6 / 34.8 | 63.7 | 0.037 |
-| PeptideMiner fine-tuned GPT-3.5 (published predictions) | – | 28.3 | 34.7 / 26.8 / 30.2 | 36.8 | – |
+| Method (experiment) | n | Cond P / R / F1 | Asm R | $/paper |
+| :--- | :--- | :--- | :--- | :--- |
+| Single pass, text only (`pm23_text`) | 3 | 44.4 / 37.1 / 40.4 ± 2.3 | 45.6 | 0.011 |
+| Single pass, text + images (`pm23_visual`) | 3 | 46.8 / 37.1 / 41.4 ± 1.4 | 47.5 | 0.013 |
+| Agentic v0 (`pm23_agentic_v0`) | 3 | 35.8 / 33.0 / 34.3 ± 0.6 | 41.9 | 0.027 |
+| Agentic v1 (`pm23_agentic` = `gemini` preset) | 3 | 26.4 / 44.7 / 33.1 ± 2.9 | 60.8 | 0.037 |
+| PeptideMiner fine-tuned GPT-3.5 (published predictions) | – | 34.7 / 26.8 / 30.2 | 36.8 | – |
 
-- The latest agentic pipeline leads on all 23 papers only through the 3 dev10 papers. On `pm_test20` it has the
-  highest recall (Asm R +16 over single pass) but the lowest precision, so a lower Cond F1 than single pass.
-- Agentic latest varies a lot between repeats (Cond F1 32.1–51.7): 77 % of the variance in matched rows comes from
-  the FF phase diagram in 25391268 (10 to 94 rows per repeat), 19 % from 28994295. Gemini 3.5 Flash-Lite ignores the
-  `temperature` setting (fixed sampling defaults), so repeats differ by design.
-- The `gemini@pm_test23` result above (Cond F1 53.5) is that same cached repeat 0: a lucky draw, superseded by this table.
+- Agentic v1 has the highest recall (Asm R +13 over single pass) but the lowest precision, so a lower Cond F1 than
+  single pass. Its repeats differ mostly through 28994295 (30 / 13 / 3 matched rows; 90 % of the variance).
+  Gemini 3.5 Flash-Lite ignores the `temperature` setting (fixed sampling defaults), so repeats differ by design.
+- `pm23_agentic` has 2 more fresh repeats (1797251581, 1797252351; with them Cond F1 34.8 ± 4.7) and a cached
+  replay (1797246600, = `gemini@pm_test23`, the lucky 53.5 on all 23 papers); none of them are reported.
+- Scores on all 23 papers are no longer reported: the 3 dev10 papers were used for tuning.
 
 Noise: None R varies by 20 pts between identical repeats, almost entirely from one large screening table
 (20460796: 182 / 123 / 178 of 210 `none` rows matched; repeat 1 dropped ~8 whole peptide rows).

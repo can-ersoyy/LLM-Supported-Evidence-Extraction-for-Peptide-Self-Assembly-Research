@@ -1,4 +1,4 @@
-"""Shared setup for the result notebooks: project paths, the paper results module, display helpers.
+"""Shared setup for the result notebooks: project paths, the pm_test20 benchmark module, display helpers.
 
 Every notebook starts with ``from nbsetup import ...``. The notebooks read registered runs from the
 SQLite DB (``data/peptide-extractor.db``); they make no LLM calls unless a notebook's
@@ -16,10 +16,10 @@ import pandas as pd
 from IPython.display import Markdown, display
 
 ROOT = Path(__file__).resolve().parents[1]
-PAPER_DIR = ROOT / "experiments" / "paper"
-sys.path.insert(0, str(PAPER_DIR))
+BENCH_DIR = ROOT / "experiments" / "benchmark_pm20"
+sys.path.insert(0, str(BENCH_DIR))
 
-import results as paper  # noqa: E402  (experiments/paper/results.py: collect, scoring, plots)
+import results as paper  # noqa: E402  (experiments/benchmark_pm20/results.py: collect, scoring, plots)
 
 pd.set_option("display.max_columns", 40)
 pd.set_option("display.width", 200)

@@ -130,7 +130,7 @@ project/
 │   ├── env.py, logging_utils.py, utils.py
 │   └── db/                        # SQLModel tables (see §4.2) + database.py (engine/sessions)
 ├── tests/                         # pytest suite (one test_*.py per module)
-├── experiments/                   # Experiment specs: presets/ (ready to run), history/, scripts/, prices.yaml (see its README)
+├── experiments/                   # Experiment specs: presets/ (ready to run), history/, benchmark_pm20/ (reported runs), scripts/, prices.yaml
 ├── notebooks/                     # results.ipynb (pm_test20) + dev10.ipynb (raw vs audit-adjusted)
 ├── data/                          # Git submodule (idp-data)
 │   ├── peptide-extractor.db       # Primary SQLite DB (Alembic-managed)
@@ -252,7 +252,7 @@ Implemented: NCBI/Scopus/Europe PMC/OpenAlex providers, abstract screening, full
 
 Active work (see `docs/project_notes/experiment_harness.md` §10–11, `docs/personal_notes/plan.md`, and the latest `docs/seminar_notes/`):
 
-- Improving agentic extraction quality on `dev10` (current Gemini reference: preset `gemini` = `table_split`); paper results on `pm_test20` in `notebooks/results.ipynb`, dev10 raw vs audit-adjusted in `notebooks/dev10.ipynb`.
+- Improving agentic extraction quality on `dev10` (current Gemini reference: preset `gemini` = `table_split`); paper results on `pm_test20`: runs pinned in `experiments/benchmark_pm20/methods.yaml`, shown in `notebooks/results.ipynb`, dev10 raw vs audit-adjusted in `notebooks/dev10.ipynb`.
 - Running the agentic pipeline on **local models** via Ollama (e.g. `gemma4:26b`; presets `hybrid_ollama` / `local_ollama`, history in `experiments/history/ollama/`, `experiments/scripts/`): sampling settings, loop guard, mixed local/Gemini role assignments.
 - Recovering missed `none` (non-assembling) rows, especially from figures and large screening tables.
 

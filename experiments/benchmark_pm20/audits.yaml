@@ -1,0 +1,13 @@
+# Disagreement audits of the runs in methods.yaml (pm_test20 papers only). One entry per audited run and
+# judge: the same run can be audited again with another judge (e.g. a local model) and both are kept.
+# results.py will read this file for the audit-adjusted scores.
+#
+# Make one (LLM calls; all unmatched rows judged, so the precision adjustment is unbiased):
+#   uv run python -m peptide_extractor.cli experiment audit <run_id> --corpus pm_test20 --max-unmatched 0 \
+#       [--provider ollama --model gemma4:26b]
+# then add: run_id, audit_run_id (golden_disagreement_audit.audit_run_identifier), provider, model, date.
+#
+# PeptideMiner is not audited itself; its predictions are rescored against the golden dataset with the
+# corrections our audits found.
+
+audits: []

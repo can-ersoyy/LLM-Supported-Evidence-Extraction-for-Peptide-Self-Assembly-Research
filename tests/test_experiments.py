@@ -221,7 +221,7 @@ def test_repo_specs_all_load():
     """Every spec under experiments/ resolves its base chain (catches moved/renamed bases)."""
     from peptide_extractor.experiments.runner import EXPERIMENTS_DIR
 
-    specs = [p for p in EXPERIMENTS_DIR.rglob("*.yaml") if p.name not in {"prices.yaml", "legacy_runs.yaml"}]
+    specs = [p for p in EXPERIMENTS_DIR.rglob("*.yaml") if p.name not in {"prices.yaml", "legacy_runs.yaml", "methods.yaml", "audits.yaml"}]
     assert specs
     for p in specs:
         load_spec(p)
@@ -449,3 +449,33 @@ def test_cost_by_phase_splits_extraction_and_audit():
     assert out["audit"] == pytest.approx(1.0)
     # A run that was never audited reports no audit cost at all.
     assert cost_by_phase({"extract": usage["extract"]}, prices)["audit"] is None
+
+
+def test_audit_pmids_subset():
+    run = ["3", "1", "2"]
+    assert runner_mod.audit_pmids(run, None) == ["3", "1", "2"]
+    assert runner_mod.audit_pmids(run, ["2", "3"]) == ["3", "2"]
+    assert runner_mod.audit_pmids(None, ["2", "1"]) == ["1", "2"]
+    with pytest.raises(ValueError, match="9"):
+        runner_mod.audit_pmids(run, ["1", "9"])
+
+
+def test_audit_cli_corpus_limits_papers(session, monkeypatch):
+    import contextlib
+
+    from click.testing import CliRunner
+
+    from peptide_extractor.experiments import cli as exp_cli
+    from peptide_extractor.experiments.corpora import CORPORA
+
+    _register(session, "base", 100, 0, {"condition_f1": 0.5}, _rows({1}))
+    monkeypatch.setattr("peptide_extractor.db.database.init_db", lambda: None)
+    monkeypatch.setattr("peptide_extractor.db.database.get_session_context",
+                        lambda: contextlib.nullcontext(session))
+    calls = []
+    monkeypatch.setattr(runner_mod, "audit_run", lambda rid, **kw: calls.append((rid, kw)))
+    res = CliRunner().invoke(exp_cli.experiment, ["audit", "base", "--corpus", "pm_test20", "--max-unmatched", "0"])
+    assert res.exit_code == 0, res.output
+    assert calls == [(100, calls[0][1])]
+    assert calls[0][1]["pmids"] == CORPORA["pm_test20"]
+    assert calls[0][1]["max_unmatched_per_pmid"] is None

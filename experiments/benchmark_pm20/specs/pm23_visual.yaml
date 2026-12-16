@@ -1,8 +1,9 @@
-# Paper comparison on pm_test23, step 5 (experiments/paper/README.md).
+# pm_test20 benchmark (experiments/benchmark_pm20/). Ran on pm_test23 on 14.12, scored on pm_test20;
+# frozen: do not edit (runs are pinned in ../methods.yaml).
 # Not agentic: one LLM call per paper with the parsed text and the cropped table + figure images
 # interleaved where they appear (extraction_method = multimodal_blocks).
 #
-#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/paper/pm23_visual.yaml
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm23_visual.yaml
 name: pm23_visual
 hypothesis: Paper comparison, single-pass extraction with table/figure images on the PeptideMiner test set.
 corpus: pm_test23

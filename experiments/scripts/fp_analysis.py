@@ -3,8 +3,8 @@
 Reads the rows of finished runs and groups their `llm_only` rows, so precision work can start with
 the biggest group instead of a guess. No LLM calls.
 
-    uv run python experiments/paper/fp_analysis.py gemini            # all repeats of an experiment
-    uv run python experiments/paper/fp_analysis.py gemini --corpus dev10
+    uv run python experiments/scripts/fp_analysis.py gemini            # all repeats of an experiment
+    uv run python experiments/scripts/fp_analysis.py gemini --corpus dev10
 
 Groups (per repeat, then averaged):
   extra sequence      the sequence has no golden row in that paper at all (curator omission, or a

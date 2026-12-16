@@ -403,12 +403,14 @@ def audit_run(
     model_name: str = "gemini-3.5-flash-lite",
     force: bool = False,
     max_unmatched_per_pmid: Optional[int] = 10,
+    pmids: Optional[Sequence[str]] = None,
     cache_path: Path = CACHE_PATH,
 ) -> ExtractionRun:
     """Run the golden disagreement audit (LLM calls) unless audits exist, then rescore.
 
     Existing audits in the DB are reused unless ``force=True``. Audit calls go through the
-    LLM cache too, so re-auditing an unchanged run is free.
+    LLM cache too, so re-auditing an unchanged run is free. ``pmids`` limits the audit to those
+    papers of the run (e.g. the pm_test20 papers of a pm_test23 run).
     """
     from peptide_extractor.pipeline import run_audit_adjusted_benchmark
 
@@ -417,7 +419,7 @@ def audit_run(
         run = s.get(ExtractionRun, run_identifier)
         if run is None:
             raise KeyError(f"No ExtractionRun {run_identifier}.")
-        pmids = json.loads(run.pmids_json or "null")
+        pmids = audit_pmids(json.loads(run.pmids_json or "null"), pmids)
         settings = _settings_for(run)
 
     cache = LLMCache(cache_path)
@@ -448,6 +450,19 @@ def audit_run(
         s.add(run)
         s.commit()
     return rescore_run(run_identifier, settings)
+
+
+def audit_pmids(run_pmids: Optional[Sequence[str]], requested: Optional[Sequence[str]]) -> Optional[list[str]]:
+    """Papers to audit: the run's papers, or the ``requested`` subset of them (in run order)."""
+    if requested is None:
+        return list(run_pmids) if run_pmids is not None else None
+    wanted = set(requested)
+    if run_pmids is None:
+        return sorted(wanted)
+    missing = wanted - set(run_pmids)
+    if missing:
+        raise ValueError(f"Papers not in the run: {', '.join(sorted(missing))}")
+    return [p for p in run_pmids if p in wanted]
 
 
 def register_legacy(

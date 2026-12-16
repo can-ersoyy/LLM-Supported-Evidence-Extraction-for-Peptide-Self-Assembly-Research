@@ -1,0 +1,65 @@
+# Extraction methods compared on pm_test20 (the numbers we report). One entry per method or pipeline version,
+# 3 independent repeats each, every repeat pinned by its extraction_run id. results.py reads this file.
+#
+# Rules
+# - A run counts only if it is listed here. Runs of the same experiment that are not listed (extra
+#   repeats, cache replays, stopped runs) stay in the DB but are not reported.
+# - Runs on pm_test23 are fine: papers are extracted independently, so scoring them on the 20 papers
+#   gives the same result as a pm_test20 run. New runs go straight to pm_test20.
+# - A new agentic version (a meaningful change, validated on dev10 with 3 repeats) gets a new entry and a
+#   new frozen spec specs/pm20_agentic_vN.yaml (base: gemini, corpus: pm_test20, repeats: 3), run with
+#   `--cache refresh` from a committed tree. Old entries and specs are never edited.
+#
+# Fields: method / model (table labels), family (colour: gemini | hybrid | local), spec, experiment
+# (extraction_run.experiment_name), git_sha, run_date, run_ids (3), and for pipeline versions `changes`
+# (what is new vs the previous version) and `dev10` (evidence it is an improvement).
+
+methods:
+  - id: single_text
+    method: Single pass, text only
+    model: Gemini 3.5 Flash-Lite
+    family: gemini
+    spec: specs/pm23_text.yaml
+    experiment: pm23_text
+    git_sha: 8b19caf
+    run_date: 2026-12-14
+    run_ids: [1797251764, 1797252165, 1797252539]   # repeat 3 (1797252894) was stopped
+
+  - id: single_visual
+    method: Single pass, text + images
+    model: Gemini 3.5 Flash-Lite
+    family: gemini
+    spec: specs/pm23_visual.yaml
+    experiment: pm23_visual
+    git_sha: 8b19caf
+    run_date: 2026-12-14
+    run_ids: [1797253171, 1797253673, 1797254159]
+
+  - id: agentic_v0
+    method: Agentic v0
+    model: Gemini 3.5 Flash-Lite
+    family: gemini
+    spec: specs/pm23_agentic_v0.yaml
+    experiment: pm23_agentic_v0
+    git_sha: 8b19caf
+    run_date: 2026-12-14
+    run_ids: [1797254679, 1797255209, 1797255739]
+    changes: >-
+      First agentic pipeline (legacy_agentic_v0 settings, today's code): scout + prose/table agents,
+      tables as images, no figure agent, reviewer/refiner loop on, no table split.
+
+  - id: agentic_v1
+    method: Agentic v1
+    model: Gemini 3.5 Flash-Lite
+    family: gemini
+    spec: specs/pm23_agentic.yaml
+    experiment: pm23_agentic
+    git_sha: 8b19caf
+    run_date: 2026-12-14
+    # First 3 fresh repeats. Repeat 0 (1797246600) was a cache replay; repeats 4-5 (1797251581,
+    # 1797252351) are extra fresh repeats, kept in the DB but not reported.
+    run_ids: [1797246696, 1797247407, 1797250896]
+    changes: >-
+      = `gemini` preset: figure images to a figure agent with figure derendering, reviewer/refiner
+      off, big tables re-read in 2 row blocks (table_split). Ablation chain: experiments/history/gemini/.
+    dev10: "Cond F1 54.6 ± 2.5 (preset gemini, 3 repeats, 15.12: runs 1797338743 / 1797339135 / 1797339616)"

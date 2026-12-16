@@ -1,32 +1,25 @@
-"""Paper results on the PeptideMiner test set without the 3 dev10 papers (pm_test20): table + plots.
+"""pm_test20 benchmark: score the runs pinned in methods.yaml, plus the PeptideMiner baselines.
 
-Not paper-ready output: for looking at results after each step of experiments/paper/README.md.
-No LLM calls: reads the extraction_run table (and the golden rows) from the DB. Configs without
-runs yet are skipped.
+No LLM calls: reads the listed extraction_run rows (and the golden rows) from the DB. Diagrams for the
+paper come later; the plots here are quick looks.
 
-    uv run python experiments/paper/results.py            # writes to experiments/paper/results/
+    uv run python experiments/benchmark_pm20/results.py      # writes to experiments/benchmark_pm20/results/
 
-How repeats are combined: every repeat is a full, independent extraction of all 23 papers, scored on
-its own; the table gives mean ± sample sd of those per-run scores (F1 is averaged per run, not
-recomputed from mean P and R). PeptideMiner baselines are their single published prediction set,
-scored with the same matcher.
+How repeats are combined: every listed run is a full, independent extraction, scored on its own on
+pm_test20 (runs made on pm_test23 are rescored on the 20 papers); the table gives mean ± sample sd of
+those per-run scores (F1 is averaged per run, not recomputed from mean P and R). PeptideMiner baselines
+are their single published prediction set, scored with the same matcher.
 
-Replayed repeats: a repeat whose LLM calls came mostly from the cache (> 50 %) replays an earlier run
-instead of sampling a new one. When a config also has fresh repeats, replayed ones are left out of
-every statistic (listed in the notes) so they don't count the same sample twice.
-
-Every run ran on all 23 papers (pm_test23); it is rescored here on the 20 that are not in dev10.
-
-Spread (pm20_spread.*): per config and metric, n, mean, sd, min, max, and a 95 % bootstrap CI that
+Spread (pm20_spread.*): per method and metric, n, mean, sd, min, max, and a 95 % bootstrap CI that
 resamples papers (with replacement) and recomputes each run's pooled metric from per-paper row
 counts, averaged over runs. The CI therefore covers both which papers are in the test set and
 run-to-run noise.
 
 Outputs:
-    pm20_results.csv / .md   one row per config (+ cost and time per paper)
-    pm20_spread.csv / .md    mean, sd, min–max and bootstrap CI per config and metric
+    pm20_results.csv / .md   one row per method (+ cost and time per paper)
+    pm20_spread.csv / .md    mean, sd, min–max and bootstrap CI per method and metric
     pm20_paper_spread.md     per paper: matched rows across repeats, share of the run-to-run variance
-    pm20_scores.png          Condition precision / recall / F1 per config (whiskers: ±1 sd)
+    pm20_scores.png          Condition precision / recall / F1 per method (whiskers: ±1 sd)
     pm20_repeats.png         every repeat as a dot: stable vs noisy metrics
     pm20_cost.png            Condition F1 vs API cost per paper
 """
@@ -42,6 +35,7 @@ from pathlib import Path
 from typing import Optional
 
 import matplotlib.pyplot as plt
+import yaml
 from sqlmodel import select
 
 from peptide_extractor.db.database import get_session_context, init_db
@@ -52,31 +46,41 @@ from peptide_extractor.experiments.spec import BenchmarkSettings
 from peptide_extractor.golden_benchmark import load_peptideminer_paper_baselines
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = Path(__file__).resolve().parent / "results"
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "results"
+METHODS_FILE = HERE / "methods.yaml"
 CORPUS = "pm_test20"  # pm_test23 without the 3 papers shared with dev10
 PMIDS = CORPORA[CORPUS]
 SETTINGS = BenchmarkSettings()  # same scoring as every spec (apply_assumptions, no synthetic sampling)
-REPLAYED_CACHE_SHARE = 0.5  # repeats with more cached calls than this replay an earlier run
+REPLAYED_CACHE_SHARE = 0.5  # a run with more cached calls than this replays an earlier run (warning)
 N_BOOT = 2000
 
 
 @dataclass
-class Config:
-    experiments: tuple[str, ...]  # first name with finished runs is used
+class Method:
+    """One entry of methods.yaml: a method or pipeline version and its pinned runs."""
+
+    id: str
     method: str
     model: str
-    family: str  # colour: gemini | hybrid | local | baseline
+    family: str  # colour: gemini | hybrid | local
+    experiment: str
+    run_ids: list[int]
+    spec: str = ""
+    git_sha: str = ""
+    run_date: str = ""
+    changes: str = ""
+    dev10: str = ""
 
 
-# Order = row order in the table and the figures (top to bottom).
-CONFIGS = [
-    Config(("pm23_text",), "Single pass, text only", "Gemini 3.5 Flash-Lite", "gemini"),
-    Config(("pm23_visual",), "Single pass, text + images", "Gemini 3.5 Flash-Lite", "gemini"),
-    Config(("pm23_agentic_v0",), "Agentic, first version", "Gemini 3.5 Flash-Lite", "gemini"),
-    # Until pm23_agentic has run, use the single earlier run of the same preset.
-    Config(("pm23_agentic", "gemini@pm_test23"), "Agentic, latest", "Gemini 3.5 Flash-Lite", "gemini"),
-    Config(("pm23_local_gemma",), "Agentic, latest", "gemma4 26B (local)", "local"),
-]
+def load_methods(path: Path = METHODS_FILE) -> list[Method]:
+    """Methods in file order (= row order in the table and the figures, top to bottom)."""
+    data = yaml.safe_load(path.read_text()) or {}
+    fields = Method.__dataclass_fields__
+    return [Method(**{k: str(v) if k in ("run_date",) else v for k, v in m.items() if k in fields})
+            for m in data.get("methods") or []]
+
+
 BASELINES = {
     "PeptideMiner Pretrained (GPT-3.5)": ("PeptideMiner (Yang et al.)", "GPT-3.5"),
     "PeptideMiner Fine-tuned (GPT-3.5)": ("PeptideMiner (Yang et al.)", "GPT-3.5 fine-tuned"),
@@ -103,7 +107,6 @@ class Row:
     values: dict[str, list[float]] = field(default_factory=dict)  # metric -> one value per repeat
     run_ids: list[int] = field(default_factory=list)
     papers: list[dict[str, dict]] = field(default_factory=list)  # per repeat: pmid -> row counts
-    replayed_run_ids: list[int] = field(default_factory=list)  # left out of all statistics
 
     @property
     def n(self) -> int:
@@ -161,32 +164,25 @@ def collect() -> list[Row]:
             row.papers.append(_paper_counts(score.per_pmid))
             rows.append(row)
 
-        for cfg in CONFIGS:
-            for name in cfg.experiments:
-                runs = s.exec(
-                    select(ExtractionRun)
-                    .where(ExtractionRun.experiment_name == name)
-                    .where(ExtractionRun.status == ExtractionRunStatus.DONE)
-                    .order_by(ExtractionRun.repeat_index)  # type: ignore[arg-type]
-                ).all()
-                if runs:
-                    break
-            else:
-                print(f"  (no runs yet: {cfg.experiments[0]})")
-                continue
-            row = Row(cfg.method, cfg.model, cfg.family, name)
-
-            def replayed(r: ExtractionRun) -> bool:
-                return bool(r.n_llm_calls) and (r.n_cache_hits or 0) / r.n_llm_calls > REPLAYED_CACHE_SHARE
-
-            if any(not replayed(r) for r in runs):
-                row.replayed_run_ids = [r.run_identifier for r in runs if replayed(r)]
-                runs = [r for r in runs if not replayed(r)]
-            for r in runs:
-                row.run_ids.append(r.run_identifier)
-                score = score_run(s, r.run_identifier, PMIDS, SETTINGS)  # rescored on CORPUS
+        for m in load_methods():
+            row = Row(m.method, m.model, m.family, m.id)
+            for rid in m.run_ids:
+                r = s.get(ExtractionRun, rid)
+                if r is None or r.status != ExtractionRunStatus.DONE:
+                    raise ValueError(f"{m.id}: run {rid} is missing or not DONE")
+                if r.experiment_name != m.experiment:
+                    raise ValueError(f"{m.id}: run {rid} belongs to {r.experiment_name}, not {m.experiment}")
+                missing = set(PMIDS) - set(json.loads(r.pmids_json or "[]"))
+                if missing:
+                    raise ValueError(f"{m.id}: run {rid} did not cover {sorted(missing)}")
+                calls = r.n_llm_calls or 0
+                if calls and (r.n_cache_hits or 0) / calls > REPLAYED_CACHE_SHARE:
+                    print(f"  warning: {m.id} run {rid} was mostly served from the LLM cache (a replay)")
+                row.run_ids.append(rid)
+                score = score_run(s, rid, PMIDS, SETTINGS)  # rescored on CORPUS
                 for k, v in score.metrics.items():
                     _add(row, k, v)
+                # cost and time are only stored per run: averaged over the run's papers
                 n_papers = len(json.loads(r.pmids_json or "[]")) or len(PMIDS)
                 _add(row, "cost_per_paper", r.cost_usd / n_papers if r.cost_usd is not None else None)
                 minutes = (
@@ -195,7 +191,6 @@ def collect() -> list[Row]:
                     else None
                 )
                 _add(row, "minutes_per_paper", minutes)
-                calls = r.n_llm_calls or 0
                 _add(row, "cached_share", (r.n_cache_hits or 0) / calls if calls else None)
                 row.papers.append(_paper_counts(score.per_pmid))
             rows.append(row)
@@ -251,12 +246,6 @@ def write_table(rows: list[Row]) -> None:
         "$/paper = Gemini API cost (local GPU time not priced). * = most calls served from the LLM cache, "
         "so the time is not a fresh-run time."
     )
-    for r in rows:
-        if r.replayed_run_ids:
-            note += (
-                f" {r.experiment}: replayed repeat(s) {', '.join(map(str, r.replayed_run_ids))} "
-                "(served from the cache) left out."
-            )
     (OUT / "pm20_results.md").write_text("\n".join(md) + "\n" + note + "\n")
     print("\n".join(md) + note)
 
@@ -320,7 +309,7 @@ def write_spread(rows: list[Row]) -> None:
     md = ["| " + " | ".join(headers) + " |", "|" + "---|" * len(headers)]
     md += ["| " + " | ".join(line) + " |" for line in lines]
     note = (
-        "\nValues in %. n = fresh repeats (replayed repeats left out). sd = sample sd of the per-run "
+        "\nValues in %. n = runs listed in methods.yaml. sd = sample sd of the per-run "
         f"scores. CI: {N_BOOT} bootstrap resamples of the {len(PMIDS)} papers, each run's pooled metric "
         "recomputed from per-paper row counts and averaged over runs; it covers test-set sampling and "
         "run-to-run noise. Baselines are one fixed prediction set, so their CI is papers only."
@@ -330,7 +319,7 @@ def write_spread(rows: list[Row]) -> None:
 
 
 def write_paper_spread(rows: list[Row]) -> None:
-    """Per paper, for configs with ≥ 2 repeats: which papers make the runs differ."""
+    """Per paper, for methods with ≥ 2 repeats: which papers make the runs differ."""
     out = []
     for r in rows:
         if len(r.papers) < 2:
@@ -418,7 +407,7 @@ def _save(fig, stem: str) -> None:
 
 
 def plot_scores(rows: list[Row]):
-    """Dot plot: one line per config, precision / recall / F1 with sd whiskers."""
+    """Dot plot: one line per method, precision / recall / F1 with sd whiskers."""
     series = [
         ("condition_precision", "Precision", BLUE, "o", 0.22),
         ("condition_recall", "Recall", ORANGE, "s", 0.0),

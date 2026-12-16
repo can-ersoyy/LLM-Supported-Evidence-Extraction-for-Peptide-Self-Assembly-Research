@@ -1,4 +1,4 @@
-### Single pass, text only, Gemini 3.5 Flash-Lite (pm23_text, n = 3)
+### Single pass, text only, Gemini 3.5 Flash-Lite (single_text, n = 3)
 
 | PMID | gold rows | gold none | matched rows per repeat | matched none per repeat | predicted rows per repeat | share of variance |
 |---|---|---|---|---|---|---|
@@ -16,7 +16,7 @@
 
 Papers with identical results in every repeat are left out.
 
-### Single pass, text + images, Gemini 3.5 Flash-Lite (pm23_visual, n = 3)
+### Single pass, text + images, Gemini 3.5 Flash-Lite (single_visual, n = 3)
 
 | PMID | gold rows | gold none | matched rows per repeat | matched none per repeat | predicted rows per repeat | share of variance |
 |---|---|---|---|---|---|---|
@@ -32,7 +32,7 @@ Papers with identical results in every repeat are left out.
 
 Papers with identical results in every repeat are left out.
 
-### Agentic, first version, Gemini 3.5 Flash-Lite (pm23_agentic_v0, n = 3)
+### Agentic v0, Gemini 3.5 Flash-Lite (agentic_v0, n = 3)
 
 | PMID | gold rows | gold none | matched rows per repeat | matched none per repeat | predicted rows per repeat | share of variance |
 |---|---|---|---|---|---|---|
@@ -50,30 +50,30 @@ Papers with identical results in every repeat are left out.
 
 Papers with identical results in every repeat are left out.
 
-### Agentic, latest, Gemini 3.5 Flash-Lite (pm23_agentic, n = 5)
+### Agentic v1, Gemini 3.5 Flash-Lite (agentic_v1, n = 3)
 
 | PMID | gold rows | gold none | matched rows per repeat | matched none per repeat | predicted rows per repeat | share of variance |
 |---|---|---|---|---|---|---|
-| 28994295 | 68 | 34 | 30 / 13 / 3 / 14 / 30 | 1 / 0 / 1 / 1 / 0 | 35 / 21 / 10 / 19 / 34 | 91% |
-| 30104564 | 5 | 0 | 5 / 5 / 0 / 5 / 5 | 0 / 0 / 0 / 0 / 0 | 8 / 6 / 6 / 7 / 6 | 3% |
-| 19705843 | 46 | 24 | 3 / 7 / 3 / 3 / 6 | 0 / 1 / 0 / 0 / 2 | 9 / 18 / 9 / 11 / 14 | 2% |
-| 28518205 | 8 | 2 | 8 / 4 / 8 / 8 / 8 | 2 / 1 / 2 / 2 / 2 | 10 / 5 / 11 / 15 / 12 | 2% |
-| 21995651 | 14 | 4 | 12 / 14 / 13 / 12 / 13 | 2 / 4 / 3 / 2 / 3 | 86 / 49 / 58 / 60 / 82 | 0% |
-| 22129632 | 6 | 0 | 4 / 3 / 2 / 2 / 3 | 0 / 0 / 0 / 0 / 0 | 4 / 3 / 2 / 2 / 3 | 0% |
-| 20695592 | 3 | 0 | 0 / 0 / 0 / 0 / 1 | 0 / 0 / 0 / 0 / 0 | 63 / 43 / 27 / 68 / 17 | 0% |
-| 30452865 | 10 | 0 | 10 / 10 / 10 / 10 / 10 | 0 / 0 / 0 / 0 / 0 | 18 / 12 / 12 / 12 / 10 | 0% |
-| 22005767 | 1 | 0 | 0 / 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 / 0 | 26 / 27 / 27 / 18 / 18 | 0% |
-| 18035858 | 2 | 0 | 2 / 2 / 2 / 2 / 2 | 0 / 0 / 0 / 0 / 0 | 11 / 9 / 6 / 10 / 11 | 0% |
-| 22159641 | 4 | 2 | 4 / 4 / 4 / 4 / 4 | 2 / 2 / 2 / 2 / 2 | 8 / 10 / 6 / 8 / 8 | 0% |
-| 20356006 | 1 | 0 | 1 / 1 / 1 / 1 / 1 | 0 / 0 / 0 / 0 / 0 | 4 / 6 / 3 / 5 / 3 | 0% |
-| 21833387 | 2 | 0 | 0 / 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 / 0 | 15 / 18 / 9 / 12 / 12 | 0% |
-| 24837840 | 2 | 0 | 2 / 2 / 2 / 2 / 2 | 0 / 0 / 0 / 0 / 0 | 9 / 7 / 9 / 8 / 9 | 0% |
-| 24895323 | 3 | 0 | 3 / 3 / 3 / 3 / 3 | 0 / 0 / 0 / 0 / 0 | 6 / 8 / 8 / 4 / 6 | 0% |
-| 16430299 | 6 | 0 | 6 / 6 / 6 / 6 / 6 | 0 / 0 / 0 / 0 / 0 | 33 / 31 / 28 / 35 / 25 | 0% |
-| 23871602 | 3 | 0 | 3 / 3 / 3 / 3 / 3 | 0 / 0 / 0 / 0 / 0 | 22 / 19 / 20 / 17 / 17 | 0% |
-| 24700146 | 4 | 2 | 4 / 4 / 4 / 4 / 4 | 2 / 2 / 2 / 2 / 2 | 8 / 10 / 10 / 10 / 8 | 0% |
-| 22955637 | 2 | 0 | 2 / 2 / 2 / 2 / 2 | 0 / 0 / 0 / 0 / 0 | 8 / 8 / 7 / 6 / 6 | 0% |
-| 30267640 | 4 | 1 | 4 / 4 / 4 / 4 / 4 | 1 / 1 / 1 / 1 / 1 | 4 / 8 / 8 / 4 / 12 | 0% |
+| 28994295 | 68 | 34 | 30 / 13 / 3 | 1 / 0 / 1 | 35 / 21 / 10 | 90% |
+| 30104564 | 5 | 0 | 5 / 5 / 0 | 0 / 0 / 0 | 8 / 6 / 6 | 4% |
+| 28518205 | 8 | 2 | 8 / 4 / 8 | 2 / 1 / 2 | 10 / 5 / 11 | 3% |
+| 19705843 | 46 | 24 | 3 / 7 / 3 | 0 / 1 / 0 | 9 / 18 / 9 | 3% |
+| 21995651 | 14 | 4 | 12 / 14 / 13 | 2 / 4 / 3 | 86 / 49 / 58 | 0% |
+| 22129632 | 6 | 0 | 4 / 3 / 2 | 0 / 0 / 0 | 4 / 3 / 2 | 0% |
+| 30452865 | 10 | 0 | 10 / 10 / 10 | 0 / 0 / 0 | 18 / 12 / 12 | 0% |
+| 22005767 | 1 | 0 | 0 / 0 / 0 | 0 / 0 / 0 | 26 / 27 / 27 | 0% |
+| 18035858 | 2 | 0 | 2 / 2 / 2 | 0 / 0 / 0 | 11 / 9 / 6 | 0% |
+| 22159641 | 4 | 2 | 4 / 4 / 4 | 2 / 2 / 2 | 8 / 10 / 6 | 0% |
+| 20356006 | 1 | 0 | 1 / 1 / 1 | 0 / 0 / 0 | 4 / 6 / 3 | 0% |
+| 20695592 | 3 | 0 | 0 / 0 / 0 | 0 / 0 / 0 | 63 / 43 / 27 | 0% |
+| 21833387 | 2 | 0 | 0 / 0 / 0 | 0 / 0 / 0 | 15 / 18 / 9 | 0% |
+| 24837840 | 2 | 0 | 2 / 2 / 2 | 0 / 0 / 0 | 9 / 7 / 9 | 0% |
+| 24895323 | 3 | 0 | 3 / 3 / 3 | 0 / 0 / 0 | 6 / 8 / 8 | 0% |
+| 16430299 | 6 | 0 | 6 / 6 / 6 | 0 / 0 / 0 | 33 / 31 / 28 | 0% |
+| 23871602 | 3 | 0 | 3 / 3 / 3 | 0 / 0 / 0 | 22 / 19 / 20 | 0% |
+| 24700146 | 4 | 2 | 4 / 4 / 4 | 2 / 2 / 2 | 8 / 10 / 10 | 0% |
+| 22955637 | 2 | 0 | 2 / 2 / 2 | 0 / 0 / 0 | 8 / 8 / 7 | 0% |
+| 30267640 | 4 | 1 | 4 / 4 / 4 | 1 / 1 / 1 | 4 / 8 / 8 | 0% |
 
 Papers with identical results in every repeat are left out.
 

@@ -4,7 +4,7 @@
 | PeptideMiner (Yang et al.) | GPT-3.5 fine-tuned | – | 65.1 | 36.8 | 8.7 | 34.7 | 26.8 | 30.2 | 77.0 | n/a | n/a |
 | Single pass, text only | Gemini 3.5 Flash-Lite | 3 | 80.8 ± 1.9 | 45.6 ± 0.8 | 21.7 ± 5.2 | 44.4 ± 2.2 | 37.1 ± 2.4 | 40.4 ± 2.3 | 76.9 ± 3.8 | 0.011 | 0.3 |
 | Single pass, text + images | Gemini 3.5 Flash-Lite | 3 | 79.0 ± 0.4 | 47.5 ± 0.5 | 18.4 ± 0.8 | 46.8 ± 2.7 | 37.1 ± 0.5 | 41.4 ± 1.4 | 79.5 ± 2.5 | 0.013 | 0.4 |
-| Agentic, first version | Gemini 3.5 Flash-Lite | 3 | 71.5 ± 2.1 | 41.9 ± 0.9 | 16.9 ± 3.3 | 35.8 ± 1.1 | 33.0 ± 1.0 | 34.3 ± 0.6 | 81.5 ± 0.7 | 0.027 | 0.4 |
-| Agentic, latest | Gemini 3.5 Flash-Lite | 5 | 74.8 ± 2.6 | 63.7 ± 11.8 | 15.7 ± 1.2 | 27.8 ± 3.6 | 46.6 ± 7.7 | 34.8 ± 4.7 | 80.1 ± 1.1 | 0.037 | 0.5 |
+| Agentic v0 | Gemini 3.5 Flash-Lite | 3 | 71.5 ± 2.1 | 41.9 ± 0.9 | 16.9 ± 3.3 | 35.8 ± 1.1 | 33.0 ± 1.0 | 34.3 ± 0.6 | 81.5 ± 0.7 | 0.027 | 0.4 |
+| Agentic v1 | Gemini 3.5 Flash-Lite | 3 | 73.8 ± 2.7 | 60.8 ± 13.6 | 15.5 ± 0.8 | 26.4 ± 1.0 | 44.7 ± 8.5 | 33.1 ± 2.9 | 80.6 ± 0.2 | 0.037 | 0.5 |
 
-Values in %: mean ± sample sd over n independent runs, each scored on its own (F1 averaged per run). Scored on pm_test20 = pm_test23 without the 3 papers shared with dev10. $/paper = Gemini API cost (local GPU time not priced). * = most calls served from the LLM cache, so the time is not a fresh-run time. pm23_agentic: replayed repeat(s) 1797246600 (served from the cache) left out.
+Values in %: mean ± sample sd over n independent runs, each scored on its own (F1 averaged per run). Scored on pm_test20 = pm_test23 without the 3 papers shared with dev10. $/paper = Gemini API cost (local GPU time not priced). * = most calls served from the LLM cache, so the time is not a fresh-run time.
