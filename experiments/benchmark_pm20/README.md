@@ -11,7 +11,7 @@ reporting only.
 | `judges/` | Audit judge settings (`golden_auditor.AuditJudge`): `gemma4_local.yaml` (Ollama, like the local extraction presets), `gemini_flash_lite.yaml`. |
 | `specs/` | The frozen specs the runs were made with. Never edited; a new version gets a new spec. |
 | `results.py` | Scores the listed runs (and the PeptideMiner baselines) on pm_test20 → `results/`. No LLM calls. |
-| `results/` | Generated tables (`pm20_results`, `pm20_spread`, `pm20_paper_spread`) and quick-look plots. |
+| `results/` | Generated, the input for the paper diagrams (no DB needed): `pm20_results` (per method, raw and audit-adjusted), `pm20_runs.csv` (every metric per run), `pm20_per_paper.csv` (per run and paper), `pm20_audits.csv` (every verdict of the pinned audits), `pm20_spread`, `pm20_paper_spread`, quick-look plots. |
 
 ```bash
 uv run python experiments/benchmark_pm20/results.py
@@ -42,5 +42,5 @@ uv run python -m peptide_extractor.cli experiment audit <run_id> --corpus pm_tes
 unmatched row (the per-paper cap biases the precision adjustment). Existing audits of a run by the same judge model are
 reused unless `--force`; another judge makes its own audit run, and both are kept. The gemma judge sends one
 call at a time (the Ollama server holds a single gemma4 instance): don't run it next to another gemma job. Record each audit in
-`audits.yaml`. PeptideMiner is not audited itself; its predictions are rescored against the golden dataset with
+`audits.yaml`; `results.py` uses the audits of `AUDIT_JUDGE` (default `gemma4_local`). PeptideMiner is not audited itself; its predictions are rescored against the golden dataset with
 the corrections our audits found.

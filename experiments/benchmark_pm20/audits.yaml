@@ -10,4 +10,18 @@
 # PeptideMiner is not audited itself; its predictions are rescored against the golden dataset with the
 # corrections our audits found.
 
-audits: []
+# gemma4_local, 2026-12-16 (commit 2bbb6f4; server: Colab Ollama via trycloudflare, one call at a time).
+# --corpus pm_test20 --max-unmatched 0; field mismatches capped at 25 and missed golden rows at 15 per paper.
+audits:
+  - {run_id: 1797251764, audit_run_id: 1797416628, judge: gemma4_local, method: single_text, date: 2026-12-16}
+  - {run_id: 1797252165, audit_run_id: 1797417030, judge: gemma4_local, method: single_text, date: 2026-12-16}
+  - {run_id: 1797252539, audit_run_id: 1797417329, judge: gemma4_local, method: single_text, date: 2026-12-16}
+  - {run_id: 1797253171, audit_run_id: 1797417582, judge: gemma4_local, method: single_visual, date: 2026-12-16}
+  - {run_id: 1797253673, audit_run_id: 1797417848, judge: gemma4_local, method: single_visual, date: 2026-12-16}
+  - {run_id: 1797254159, audit_run_id: 1797418062, judge: gemma4_local, method: single_visual, date: 2026-12-16}
+  - {run_id: 1797254679, audit_run_id: 1797418233, judge: gemma4_local, method: agentic_v0, date: 2026-12-16}
+  - {run_id: 1797255209, audit_run_id: 1797418597, judge: gemma4_local, method: agentic_v0, date: 2026-12-16}
+  - {run_id: 1797255739, audit_run_id: 1797418849, judge: gemma4_local, method: agentic_v0, date: 2026-12-16}
+  - {run_id: 1797246696, audit_run_id: 1797419117, judge: gemma4_local, method: agentic_v1, date: 2026-12-16}
+  - {run_id: 1797247407, audit_run_id: 1797419777, judge: gemma4_local, method: agentic_v1, date: 2026-12-16}
+  - {run_id: 1797250896, audit_run_id: 1797420214, judge: gemma4_local, method: agentic_v1, date: 2026-12-16}

@@ -15,8 +15,13 @@ resamples papers (with replacement) and recomputes each run's pooled metric from
 counts, averaged over runs. The CI therefore covers both which papers are in the test set and
 run-to-run noise.
 
+Audit-adjusted scores (Adj, adj_* columns) use the audits pinned in audits.yaml for AUDIT_JUDGE.
+
 Outputs:
-    pm20_results.csv / .md   one row per method (+ cost and time per paper)
+    pm20_results.csv / .md   one row per method (+ cost and time per paper), raw and audit-adjusted
+    pm20_runs.csv            one row per run: every metric, raw and adj_*, with its audit run id
+    pm20_per_paper.csv       one row per run and paper: row counts and per-paper scores (raw)
+    pm20_audits.csv          every audit verdict of the pinned audits, pm_test20 papers only
     pm20_spread.csv / .md    mean, sd, min–max and bootstrap CI per method and metric
     pm20_paper_spread.md     per paper: matched rows across repeats, share of the run-to-run variance
     pm20_scores.png          Condition precision / recall / F1 per method (whiskers: ±1 sd)
@@ -39,6 +44,7 @@ import yaml
 from sqlmodel import select
 
 from peptide_extractor.db.database import get_session_context, init_db
+from peptide_extractor.db import GoldenDisagreementAudit
 from peptide_extractor.db.extraction_run import ExtractionRun, ExtractionRunStatus
 from peptide_extractor.experiments.corpora import CORPORA
 from peptide_extractor.experiments.scoring import load_entries, score_entries, score_run
@@ -49,6 +55,8 @@ ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 OUT = HERE / "results"
 METHODS_FILE = HERE / "methods.yaml"
+AUDITS_FILE = HERE / "audits.yaml"
+AUDIT_JUDGE = "gemma4_local"  # judge (file stem in judges/) whose audits give the audit-adjusted scores
 CORPUS = "pm_test20"  # pm_test23 without the 3 papers shared with dev10
 PMIDS = CORPORA[CORPUS]
 SETTINGS = BenchmarkSettings()  # same scoring as every spec (apply_assumptions, no synthetic sampling)
@@ -71,6 +79,18 @@ class Method:
     run_date: str = ""
     changes: str = ""
     dev10: str = ""
+
+
+def load_audits(path: Path = AUDITS_FILE, judge: str = AUDIT_JUDGE) -> dict[int, int]:
+    """run id -> audit run id for ``judge`` (from audits.yaml)."""
+    data = yaml.safe_load(path.read_text()) or {}
+    out: dict[int, int] = {}
+    for a in data.get("audits") or []:
+        if a.get("judge") == judge:
+            if int(a["run_id"]) in out:
+                raise ValueError(f"audits.yaml: two {judge} audits for run {a['run_id']}")
+            out[int(a["run_id"])] = int(a["audit_run_id"])
+    return out
 
 
 def load_methods(path: Path = METHODS_FILE) -> list[Method]:
@@ -96,6 +116,12 @@ METRICS = [
     ("condition_f1", "Cond F1"),
     ("pm_avg_norm_accuracy", "PM cat. acc"),
 ]
+# Audit-adjusted (judge AUDIT_JUDGE, audits pinned in audits.yaml); "–" until a method is audited.
+ADJ_METRICS = [
+    ("adj_condition_precision", "Adj Cond P"),
+    ("adj_condition_recall", "Adj Cond R"),
+    ("adj_condition_f1", "Adj Cond F1"),
+]
 
 
 @dataclass
@@ -107,6 +133,9 @@ class Row:
     values: dict[str, list[float]] = field(default_factory=dict)  # metric -> one value per repeat
     run_ids: list[int] = field(default_factory=list)
     papers: list[dict[str, dict]] = field(default_factory=list)  # per repeat: pmid -> row counts
+    audit_ids: list[Optional[int]] = field(default_factory=list)  # per repeat: pinned audit run
+    run_metrics: list[dict] = field(default_factory=list)  # per repeat: every metric (raw + adj_*)
+    per_pmid: list[list[dict]] = field(default_factory=list)  # per repeat: per-paper diagnostics
 
     @property
     def n(self) -> int:
@@ -151,6 +180,7 @@ def _pooled(counts: dict[str, dict], pmids) -> dict[str, Optional[float]]:
 
 def collect() -> list[Row]:
     init_db()
+    audits = load_audits()
     rows: list[Row] = []
     with get_session_context() as s:
         manual, _ = load_entries(s, -1, PMIDS)
@@ -179,7 +209,13 @@ def collect() -> list[Row]:
                 if calls and (r.n_cache_hits or 0) / calls > REPLAYED_CACHE_SHARE:
                     print(f"  warning: {m.id} run {rid} was mostly served from the LLM cache (a replay)")
                 row.run_ids.append(rid)
-                score = score_run(s, rid, PMIDS, SETTINGS)  # rescored on CORPUS
+                audit_id = audits.get(rid)
+                # rescored on CORPUS; audit-adjusted (adj_*) only with an audit pinned in audits.yaml
+                score = score_run(s, rid, PMIDS, SETTINGS, use_existing_audits=audit_id is not None,
+                                  audit_run_identifier=audit_id)
+                row.audit_ids.append(audit_id)
+                row.run_metrics.append(score.metrics)
+                row.per_pmid.append(score.per_pmid)
                 for k, v in score.metrics.items():
                     _add(row, k, v)
                 # cost and time are only stored per run: averaged over the run's papers
@@ -226,10 +262,11 @@ def _minutes(row: Row) -> str:
 
 
 def write_table(rows: list[Row]) -> None:
-    headers = ["Method", "Model", "n"] + [h for _, h in METRICS] + ["$/paper", "min/paper"]
+    cols = METRICS + ADJ_METRICS
+    headers = ["Method", "Model", "n"] + [h for _, h in cols] + ["$/paper", "min/paper"]
     table = [
         [r.method, r.model, str(r.n) if r.family != "baseline" else "–"]
-        + [_pct(r, k) for k, _ in METRICS]
+        + [_pct(r, k) for k, _ in cols]
         + [_cost(r), _minutes(r)]
         for r in rows
     ]
@@ -243,6 +280,7 @@ def write_table(rows: list[Row]) -> None:
     md += ["| " + " | ".join(line) + " |" for line in table]
     note = (
         "\nValues in %: mean ± sample sd over n independent runs, each scored on its own (F1 averaged per run). Scored on pm_test20 = pm_test23 without the 3 papers shared with dev10. "
+        f"Adj = audit-adjusted with the {AUDIT_JUDGE} audits in audits.yaml. "
         "$/paper = Gemini API cost (local GPU time not priced). * = most calls served from the LLM cache, "
         "so the time is not a fresh-run time."
     )
@@ -255,7 +293,7 @@ def write_table(rows: list[Row]) -> None:
 # --------------------------------------------------------------------------------------------
 
 # Metrics in the spread table; the pooled ones also get a bootstrap CI over papers.
-SPREAD_METRICS = METRICS
+SPREAD_METRICS = METRICS + ADJ_METRICS
 BOOT_KEYS = {"condition_precision", "condition_recall", "condition_f1", "none_recall", "assembling_recall"}
 
 
@@ -501,12 +539,69 @@ def plot_cost(rows: list[Row]):
     return fig
 
 
+# --------------------------------------------------------------------------------------------
+# Data exports (for the paper diagrams: no DB needed afterwards)
+# --------------------------------------------------------------------------------------------
+
+
+def _write_rows(path: Path, rows: list[dict]) -> None:
+    keys: list[str] = []
+    for d in rows:
+        keys += [k for k in d if k not in keys]
+    with path.open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=keys)
+        w.writeheader()
+        w.writerows(rows)
+    print(f"  wrote {path}")
+
+
+def write_exports(rows: list[Row]) -> None:
+    """pm20_runs.csv (every metric per run, raw + adj_*), pm20_per_paper.csv, pm20_audits.csv."""
+    runs, papers = [], []
+    for r in rows:
+        if r.family == "baseline":
+            continue
+        for rid, aid, metrics, per_pmid in zip(r.run_ids, r.audit_ids, r.run_metrics, r.per_pmid):
+            base = {"method_id": r.experiment, "method": r.method, "model": r.model, "run_id": rid,
+                    "audit_run_id": aid, "audit_judge": AUDIT_JUDGE if aid else None}
+            runs.append({**base, **{k: v for k, v in metrics.items() if not isinstance(v, (dict, list))}})
+            papers += [{**base, **d} for d in per_pmid]
+    _write_rows(OUT / "pm20_runs.csv", runs)
+    _write_rows(OUT / "pm20_per_paper.csv", papers)
+
+    method_of = {rid: r for r in rows for rid in r.run_ids}
+    audit_rows = []
+    with get_session_context() as s:
+        for rid, aid in load_audits().items():
+            if rid not in method_of:
+                continue
+            for a in s.exec(
+                select(GoldenDisagreementAudit)
+                .where(GoldenDisagreementAudit.llm_run_identifier == rid)
+                .where(GoldenDisagreementAudit.audit_run_identifier == aid)
+                .where(GoldenDisagreementAudit.pmid.in_(list(PMIDS)))  # type: ignore[union-attr]
+                .order_by(GoldenDisagreementAudit.id)  # type: ignore[arg-type]
+            ).all():
+                audit_rows.append({
+                    "method_id": method_of[rid].experiment, "run_id": rid, "audit_run_id": aid,
+                    "judge": AUDIT_JUDGE, "adjudicator_model": a.adjudicator_model, "pmid": a.pmid,
+                    "sequence": a.sequence, "audit_type": a.audit_type.value, "field_name": a.field_name,
+                    "manual_value": a.manual_value, "llm_value": a.llm_value, "evidence_tag": a.evidence_tag,
+                    "verdict": a.verdict.value, "confidence": a.confidence, "reason": a.reason,
+                    "human_verdict": a.human_verdict.value if a.human_verdict else None,
+                    "manual_entry_id": a.manual_entry_id, "llm_entry_id": a.llm_entry_id,
+                })
+    if audit_rows:
+        _write_rows(OUT / "pm20_audits.csv", audit_rows)
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     rows = collect()
     write_table(rows)
     write_spread(rows)
     write_paper_spread(rows)
+    write_exports(rows)
     _save(plot_scores(rows), "pm20_scores")
     _save(plot_repeats(rows), "pm20_repeats")
     _save(plot_cost(rows), "pm20_cost")

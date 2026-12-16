@@ -263,12 +263,16 @@ def score_run(
     settings: BenchmarkSettings,
     *,
     use_existing_audits: bool = True,
+    audit_run_identifier: Optional[int] = None,
 ) -> RunScore:
-    """Load a run from the DB and score it; audit-adjusted metrics only if audits already exist."""
+    """Load a run from the DB and score it; audit-adjusted metrics only if audits already exist.
+
+    ``audit_run_identifier`` pins which audit run to apply (default: the latest one of the run).
+    """
     manual, llm = load_entries(session, run_identifier, pmids)
     audits: list[GoldenDisagreementAudit] = []
     if use_existing_audits:
-        audit_id = latest_audit_id(session, run_identifier)
+        audit_id = audit_run_identifier or latest_audit_id(session, run_identifier)
         if audit_id is not None:
             stmt = select(GoldenDisagreementAudit).where(
                 GoldenDisagreementAudit.llm_run_identifier == run_identifier,
