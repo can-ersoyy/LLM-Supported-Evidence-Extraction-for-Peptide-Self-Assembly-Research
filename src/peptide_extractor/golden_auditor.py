@@ -24,7 +24,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 import requests
-from pydantic import BaseModel, Field
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
 from sqlmodel import Session, select
 
 from peptide_extractor.db import (
@@ -973,6 +974,93 @@ def _order_paper_contents(
     return list(contents)
 
 
+_OLLAMA_PROVIDERS = ("ollama", "langchain_ollama")
+
+
+class AuditJudge(BaseModel):
+    """The adjudicator: model, server and, for Ollama, sampling / loop-guard settings.
+
+    Same knobs as the agentic pipeline's Ollama roles (``AgenticExtractionConfig.ollama_*``).
+    Load one from YAML with :func:`load_judge` (``experiment audit --judge <file>``).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = "google_genai"
+    model_name: str = "gemini-3.5-flash-lite"
+    base_url: str | None = None
+    max_concurrency: int = Field(default=8, description="Parallel adjudication calls.")
+    temperature: float | None = Field(
+        default=None,
+        description="None = 0.0. Small Ollama models need their vendor default (gemma: 1.0), "
+        "greedy decoding makes them loop.",
+    )
+    # Ollama only
+    top_k: int | None = None
+    top_p: float | None = None
+    think: bool | None = Field(default=None, description="False turns hidden reasoning off (faster).")
+    num_ctx: int | None = None
+    num_predict: int | None = None
+    loop_guard: bool = Field(
+        default=True,
+        description="Stream Ollama calls, abort repetition loops, retry once with a new seed.",
+    )
+    fallback_provider: str | None = Field(
+        default=None, description="Takes over a call the loop guard gave up on (not an Ollama model)."
+    )
+    fallback_model_name: str | None = None
+
+    @property
+    def is_ollama(self) -> bool:
+        return self.provider.lower().strip() in _OLLAMA_PROVIDERS
+
+    def model_kwargs(self) -> dict[str, Any]:
+        """Extra ChatOllama options (empty for other providers)."""
+        if not self.is_ollama:
+            return {}
+        kwargs: dict[str, Any] = {
+            k: v
+            for k, v in (("top_k", self.top_k), ("top_p", self.top_p), ("num_ctx", self.num_ctx),
+                         ("num_predict", self.num_predict))
+            if v is not None
+        }
+        if self.think is not None:
+            kwargs["reasoning"] = self.think
+        return kwargs
+
+    def controller(self, *, structured_output: type[BaseModel], system_prompt: str) -> LLMController:
+        loop_guard = self.is_ollama and self.loop_guard
+        fallback = None
+        if (
+            loop_guard
+            and self.fallback_provider
+            and self.fallback_provider.lower().strip() not in _OLLAMA_PROVIDERS
+        ):
+            fallback = LLMController(
+                stage=f"{structured_output.__name__}_fallback",
+                provider=self.fallback_provider,
+                model_name=self.fallback_model_name or "",
+                structured_output=structured_output,
+                system_prompt=system_prompt,
+            )
+        return LLMController(
+            provider=self.provider,
+            model_name=self.model_name,
+            base_url=self.base_url,
+            temperature=self.temperature if self.temperature is not None else 0.0,
+            structured_output=structured_output,
+            system_prompt=system_prompt,
+            loop_guard=loop_guard,
+            fallback=fallback,
+            **self.model_kwargs(),
+        )
+
+
+def load_judge(path: str | Path) -> AuditJudge:
+    """Read an :class:`AuditJudge` from a YAML file (unknown keys are an error)."""
+    return AuditJudge.model_validate(yaml.safe_load(Path(path).read_text()) or {})
+
+
 def audit_run_against_golden(
     llm_run_identifier: int,
     *,
@@ -998,6 +1086,7 @@ def audit_run_against_golden(
     max_retries: int = 0,
     retry_delay: float = 2.0,
     max_concurrency: int = 8,
+    judge: AuditJudge | None = None,
     session: Session | None = None,
 ) -> tuple[list[GoldenDisagreementAudit], str]:
     """Audit disagreements between an LLM run and golden manual entries against source papers.
@@ -1016,35 +1105,42 @@ def audit_run_against_golden(
         pdf_backend: PDF parsing backend passed to ``parse_document`` (default ``"grobid"``).
         include_unmatched_manual: Whether to also audit unmatched golden-dataset entries
             (``AuditType.MANUAL_ONLY_ENTRY``) to detect golden sequence typos or omissions.
+        judge: Full adjudicator settings (e.g. a local Ollama model with sampling and loop guard).
+            When given, it replaces ``provider`` / ``model_name`` / ``base_url`` / ``max_concurrency``.
     """
-    resolved_audit_run_id = audit_run_identifier or int(time.time())
+    resolved_audit_run_id = audit_run_identifier
     normalized_format = content_format.strip().lower() if content_format else None
 
-    field_adjudicator = LLMController(
-        provider=provider,
-        model_name=model_name,
+    if judge is None:
+        judge = AuditJudge(
+            provider=provider, model_name=model_name, base_url=base_url, max_concurrency=max_concurrency
+        )
+    provider, model_name, max_concurrency = judge.provider, judge.model_name, judge.max_concurrency
+
+    field_adjudicator = judge.controller(
         structured_output=FieldAdjudicationVerdict,
         system_prompt=FIELD_ADJUDICATOR_SYSTEM_PROMPT,
-        base_url=base_url,
     )
-    unmatched_adjudicator = LLMController(
-        provider=provider,
-        model_name=model_name,
+    unmatched_adjudicator = judge.controller(
         structured_output=UnmatchedEntryAdjudicationVerdict,
         system_prompt=UNMATCHED_ENTRY_ADJUDICATOR_SYSTEM_PROMPT,
-        base_url=base_url,
     )
     manual_only_adjudicator: LLMController | None = None
     if include_unmatched_manual:
-        manual_only_adjudicator = LLMController(
-            provider=provider,
-            model_name=model_name,
+        manual_only_adjudicator = judge.controller(
             structured_output=ManualOnlyEntryAdjudicationVerdict,
             system_prompt=MANUAL_ONLY_ADJUDICATOR_SYSTEM_PROMPT,
-            base_url=base_url,
         )
 
     def _run(s: Session) -> tuple[list[GoldenDisagreementAudit], str]:
+        nonlocal resolved_audit_run_id
+        if resolved_audit_run_id is None:
+            # Unix time, but always a new id: two audits in the same second must not share one.
+            last = s.exec(
+                select(GoldenDisagreementAudit.audit_run_identifier)
+                .order_by(GoldenDisagreementAudit.audit_run_identifier.desc())  # type: ignore[attr-defined]
+            ).first()
+            resolved_audit_run_id = max(int(time.time()), (last or 0) + 1)
         m_stmt = select(PeptideEntry).where(
             PeptideEntry.run_identifier == manual_run_identifier,
             PeptideEntry.extraction_mode == ExtractionMode.MANUAL,

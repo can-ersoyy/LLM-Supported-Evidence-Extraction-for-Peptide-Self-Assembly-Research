@@ -221,7 +221,7 @@ def test_repo_specs_all_load():
     """Every spec under experiments/ resolves its base chain (catches moved/renamed bases)."""
     from peptide_extractor.experiments.runner import EXPERIMENTS_DIR
 
-    specs = [p for p in EXPERIMENTS_DIR.rglob("*.yaml") if p.name not in {"prices.yaml", "legacy_runs.yaml", "methods.yaml", "audits.yaml"}]
+    specs = [p for p in EXPERIMENTS_DIR.rglob("*.yaml") if p.name not in {"prices.yaml", "legacy_runs.yaml", "methods.yaml", "audits.yaml"} and "judges" not in p.parts]
     assert specs
     for p in specs:
         load_spec(p)

@@ -169,21 +169,27 @@ def rescore_cmd(selector):
 @click.option("--corpus", default=None,
               help="Audit only these papers of each run (corpus name or comma-separated PMIDs), e.g. "
                    "pm_test20 for a pm_test23 run. Default: all papers of the run.")
-def audit_cmd(selector, provider, model_name, force, max_unmatched, corpus):
+@click.option("--judge", "judge_file", type=click.Path(exists=True, dir_okay=False), default=None,
+              help="YAML with the full adjudicator settings (golden_auditor.AuditJudge), e.g. a local "
+                   "Ollama model with sampling, loop guard and fallback. Overrides --provider/--model.")
+def audit_cmd(selector, provider, model_name, force, max_unmatched, corpus, judge_file):
     """Audit golden disagreements (LLM calls; existing audits reused unless --force), then rescore."""
     from peptide_extractor.db.database import get_session_context, init_db
     from peptide_extractor.experiments.compare import select_runs
     from peptide_extractor.experiments.corpora import resolve_corpus
     from peptide_extractor.experiments.runner import audit_run
 
+    from peptide_extractor.golden_auditor import load_judge
+
     pmids = resolve_corpus(corpus) if corpus else None
+    judge = load_judge(judge_file) if judge_file else None
     _setup_logging("INFO")
     init_db()
     with get_session_context() as s:
         ids = [r.run_identifier for r in select_runs(s, selector).runs]
     for rid in ids:
         audit_run(rid, provider=provider, model_name=model_name, force=force,
-                  max_unmatched_per_pmid=max_unmatched or None, pmids=pmids)
+                  max_unmatched_per_pmid=max_unmatched or None, pmids=pmids, judge=judge)
         click.echo(f"audited + rescored {rid}")
 
 

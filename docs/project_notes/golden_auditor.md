@@ -72,11 +72,23 @@ For each `DisagreementCandidate`, the auditor resolves `paper_id` (falling back 
 
 Each verdict includes a `confidence` score in `[0.0, 1.0]` and a concise 1–2 sentence `reason` citing the resolved evidence.
 
+- **Judge (`AuditJudge`)**: `audit_run_against_golden(judge=...)` replaces `provider` / `model_name` / `base_url` /
+  `max_concurrency` with full adjudicator settings, including the Ollama knobs of the agentic pipeline: sampling
+  (`temperature`, `top_k`, `top_p`), `think`, `num_ctx`, `num_predict`, the loop guard and a non-Ollama
+  `fallback_provider` / `fallback_model_name` for calls the loop guard gives up on. `load_judge(path)` reads one
+  from YAML (unknown keys are an error); the CLI takes it as `experiment audit <run> --judge <file>`. Judge files:
+  `experiments/benchmark_pm20/judges/` (`gemma4_local.yaml`: gemma4:26b on Ollama, one call at a time, since
+  the server holds a single gemma4 instance; `gemini_flash_lite.yaml`). `adjudicator_model` records the judge
+  (calls that fell back to Gemini are counted in the run's `usage_json` as `audit:*_fallback` stages).
+- **Several judges per run**: `run_audit_adjusted_benchmark` reuses existing audits only from the same
+  `adjudicator_model`, so auditing a run with a second judge makes a new audit run instead of reusing or
+  replacing the first one.
+
 ---
 
 ## 5. Stage 4: Persistence & Reporting
 
-1. **Database (`GoldenDisagreementAudit`)**: When `save=True`, all audit rows are persisted to the `golden_disagreement_audit` table under `audit_run_identifier` (defaults to `int(time.time())`). The schema also includes `human_verdict` and `human_notes` columns for downstream manual review.
+1. **Database (`GoldenDisagreementAudit`)**: When `save=True`, all audit rows are persisted to the `golden_disagreement_audit` table under `audit_run_identifier` (defaults to `int(time.time())`, bumped if needed so it is always new). The schema also includes `human_verdict` and `human_notes` columns for downstream manual review.
 2. **Markdown Report (`format_audit_report`)**: Generates a verdict summary table followed by per-verdict tables (`PMID`, `Seq`, `Field`, `Manual`, `LLM`, `Tag`, `Conf`, `Reason`). Optionally written to `export_markdown_path`.
 3. **CSV Export (`export_audit_csv`)**: Exports all `GoldenDisagreementAudit` fields (including `source_quote`, `human_verdict`, and `human_notes`) to `export_csv_path` for spreadsheet review.
 4. **Audit-Adjusted Benchmarking (`benchmark_run_with_audit` / `run_audit_adjusted_benchmark`)**: Persisted verdicts feed directly into `golden_benchmark.py` and `visualization.py` to compute side-by-side **Raw vs. Audit-Adjusted** Precision, Recall, Categorical Accuracy, and Normalized MAE without mutating database rows. See [benchmarks.md — Audit-Adjusted Benchmarking](benchmarks.md#6-benchmark-type-4-audit-adjusted-benchmarking) for exact rules and overlay diagram conventions.

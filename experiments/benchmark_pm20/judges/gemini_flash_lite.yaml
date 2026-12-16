@@ -1,0 +1,4 @@
+# Audit judge: Gemini 3.5 Flash-Lite (the default of `experiment audit`; used for the dev10 audit of 15.12).
+provider: google_genai
+model_name: gemini-3.5-flash-lite
+max_concurrency: 8

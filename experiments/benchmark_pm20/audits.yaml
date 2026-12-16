@@ -4,8 +4,8 @@
 #
 # Make one (LLM calls; all unmatched rows judged, so the precision adjustment is unbiased):
 #   uv run python -m peptide_extractor.cli experiment audit <run_id> --corpus pm_test20 --max-unmatched 0 \
-#       [--provider ollama --model gemma4:26b]
-# then add: run_id, audit_run_id (golden_disagreement_audit.audit_run_identifier), provider, model, date.
+#       --judge experiments/benchmark_pm20/judges/gemma4_local.yaml
+# then add: run_id, audit_run_id (golden_disagreement_audit.audit_run_identifier), judge (file in judges/), date.
 #
 # PeptideMiner is not audited itself; its predictions are rescored against the golden dataset with the
 # corrections our audits found.

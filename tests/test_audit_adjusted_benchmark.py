@@ -26,6 +26,7 @@ from peptide_extractor.db.peptide_entry import (
     PeptideLLMEntry,
 )
 from peptide_extractor.golden_auditor import (
+    AuditJudge,
     FieldAdjudicationVerdict,
     ManualOnlyEntryAdjudicationVerdict,
     UnmatchedEntryAdjudicationVerdict,
@@ -638,3 +639,23 @@ def test_pipeline_run_audit_adjusted_benchmark_and_agentic_extraction_method():
             )
             assert mock_ctrl_cls.call_count == call_count_after_first
             assert report_cached.adjusted_golden.sequence_recall == pytest.approx(1.0)
+
+            # Another judge does not reuse the first judge's audits: a new audit run is made
+            gemma = AuditJudge(provider="ollama", model_name="gemma4:26b", temperature=1.0, think=False)
+            report_gemma = pipeline.run_audit_adjusted_benchmark(
+                run_id,
+                pmids=["22005767"],
+                judge=gemma,
+                log_to_file=False,
+                session=session,
+            )
+            assert mock_ctrl_cls.call_count > call_count_after_first
+            assert report_gemma.adjusted_golden.sequence_recall == pytest.approx(1.0)
+            judged = session.exec(
+                select(GoldenDisagreementAudit).where(GoldenDisagreementAudit.llm_run_identifier == run_id)
+            ).all()
+            assert {a.adjudicator_model for a in judged} == {"gemini-3.5-flash-lite", "gemma4:26b"}
+            assert len({a.audit_run_identifier for a in judged}) == 2
+            gemma_kwargs = mock_ctrl_cls.call_args.kwargs
+            assert gemma_kwargs["temperature"] == 1.0 and gemma_kwargs["reasoning"] is False
+            assert gemma_kwargs["loop_guard"] is True

@@ -1,4 +1,4 @@
-from peptide_extractor.golden_auditor import audit_run_against_golden
+from peptide_extractor.golden_auditor import AuditJudge, audit_run_against_golden
 from peptide_extractor.golden_benchmark import (
     AuditAdjustedBenchmarkReport,
     SyntheticSamplingConfig,
@@ -1219,16 +1219,25 @@ def run_audit_adjusted_benchmark(
     max_retries: int = 0,
     retry_delay: float = 2.0,
     max_concurrency: int = 8,
+    judge: Optional[AuditJudge] = None,
     log_to_file: Optional[bool] = None,
     session: Optional[Session] = None,
 ) -> AuditAdjustedBenchmarkReport:
-    """Optionally audit disagreements against golden dataset and compute audit-adjusted metrics."""
+    """Optionally audit disagreements against golden dataset and compute audit-adjusted metrics.
+
+    Existing audits are reused only if they come from the same adjudicator model (``judge`` or
+    ``model_name``); the latest such audit run is scored. Another judge makes a new audit run.
+    """
+    judge_model = judge.model_name if judge is not None else model_name
 
     def _run(s: Session) -> AuditAdjustedBenchmarkReport:
         resolved_audit_id = audit_run_identifier
 
-        check_stmt = select(GoldenDisagreementAudit.id).where(
-            GoldenDisagreementAudit.llm_run_identifier == llm_run_identifier
+        check_stmt = (
+            select(GoldenDisagreementAudit.audit_run_identifier)
+            .where(GoldenDisagreementAudit.llm_run_identifier == llm_run_identifier)
+            .where(GoldenDisagreementAudit.adjudicator_model == judge_model)
+            .order_by(GoldenDisagreementAudit.audit_run_identifier.desc())  # type: ignore[attr-defined]
         )
         if audit_run_identifier is not None:
             check_stmt = check_stmt.where(
@@ -1238,7 +1247,10 @@ def run_audit_adjusted_benchmark(
             check_stmt = check_stmt.where(
                 GoldenDisagreementAudit.pmid.in_(list(pmids))  # type: ignore[union-attr]
             )
-        has_existing = s.exec(check_stmt).first() is not None
+        existing_audit_id = s.exec(check_stmt).first()
+        has_existing = existing_audit_id is not None
+        if has_existing and not force_reaudit and resolved_audit_id is None:
+            resolved_audit_id = existing_audit_id
 
         if force_reaudit or (run_audit_if_missing and not has_existing):
             audits, _ = audit_run_against_golden(
@@ -1262,6 +1274,7 @@ def run_audit_adjusted_benchmark(
                 max_retries=max_retries,
                 retry_delay=retry_delay,
                 max_concurrency=max_concurrency,
+                judge=judge,
                 session=s,
             )
             if audits and resolved_audit_id is None:

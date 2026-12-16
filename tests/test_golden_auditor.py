@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from sqlmodel import Session, SQLModel, create_engine, select
 
 from peptide_extractor.db import (
@@ -834,3 +836,37 @@ def test_global_parsed_cache_reused_across_runs_and_parallel_adjudication_preser
         assert [a.sequence for a in audits_r2] == ["FF", "KLVFF"]
 
 
+
+
+def test_audit_judge_ollama_settings_and_yaml(tmp_path):
+    from peptide_extractor.experiments.runner import EXPERIMENTS_DIR
+    from peptide_extractor.golden_auditor import AuditJudge, load_judge
+
+    # every judge file in the repo loads (unknown keys fail)
+    files = list((EXPERIMENTS_DIR / "benchmark_pm20" / "judges").glob("*.yaml"))
+    assert files
+    judges = {f.stem: load_judge(f) for f in files}
+    gemma = judges["gemma4_local"]
+    assert gemma.is_ollama and gemma.max_concurrency == 1  # server holds one gemma4 instance
+    assert gemma.model_kwargs() == {"top_k": 64, "top_p": 0.95, "num_ctx": 32768, "num_predict": 4096,
+                                    "reasoning": False}
+    assert judges["gemini_flash_lite"].model_kwargs() == {}
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("provider: ollama\nmodel: gemma4:26b\n")
+    with pytest.raises(Exception, match="model"):
+        load_judge(bad)
+
+    with patch("peptide_extractor.golden_auditor.LLMController") as ctrl:
+        gemma.controller(structured_output=FieldAdjudicationVerdict, system_prompt="x")
+    main_kwargs = ctrl.call_args_list[-1].kwargs
+    fallback_kwargs = ctrl.call_args_list[0].kwargs
+    assert main_kwargs["provider"] == "ollama" and main_kwargs["temperature"] == 1.0
+    assert main_kwargs["loop_guard"] is True and main_kwargs["fallback"] is not None
+    assert fallback_kwargs["provider"] == "google" and fallback_kwargs["model_name"] == "gemini-3.5-flash-lite"
+
+    with patch("peptide_extractor.golden_auditor.LLMController") as ctrl:
+        AuditJudge().controller(structured_output=FieldAdjudicationVerdict, system_prompt="x")
+    assert ctrl.call_count == 1
+    assert ctrl.call_args.kwargs["loop_guard"] is False and ctrl.call_args.kwargs["fallback"] is None
+    assert ctrl.call_args.kwargs["temperature"] == 0.0

@@ -8,6 +8,7 @@ reporting only.
 | :-- | :-- |
 | [`methods.yaml`](methods.yaml) | One entry per method / pipeline version: label, model, spec, git commit, the 3 pinned `extraction_run` ids, and for versions what changed and the dev10 evidence. **A run counts only if it is listed here.** |
 | [`audits.yaml`](audits.yaml) | Disagreement audits of those runs: run id, audit run id, judge provider/model. A run can have audits from several judges. |
+| `judges/` | Audit judge settings (`golden_auditor.AuditJudge`): `gemma4_local.yaml` (Ollama, like the local extraction presets), `gemini_flash_lite.yaml`. |
 | `specs/` | The frozen specs the runs were made with. Never edited; a new version gets a new spec. |
 | `results.py` | Scores the listed runs (and the PeptideMiner baselines) on pm_test20 → `results/`. No LLM calls. |
 | `results/` | Generated tables (`pm20_results`, `pm20_spread`, `pm20_paper_spread`) and quick-look plots. |
@@ -34,11 +35,12 @@ When a change is validated on `dev10` (3 repeats, not `~noise` in `experiment di
 
 ```bash
 uv run python -m peptide_extractor.cli experiment audit <run_id> --corpus pm_test20 --max-unmatched 0 \
-    [--provider ollama --model gemma4:26b]
+    --judge experiments/benchmark_pm20/judges/gemma4_local.yaml
 ```
 
 `--corpus pm_test20` audits only the reported papers of a `pm_test23` run; `--max-unmatched 0` judges every
-unmatched row (the per-paper cap biases the precision adjustment). Existing audits of a run are reused unless
-`--force`; auditing with a new judge needs `--force` and keeps the old audit run. Record each audit in
+unmatched row (the per-paper cap biases the precision adjustment). Existing audits of a run by the same judge model are
+reused unless `--force`; another judge makes its own audit run, and both are kept. The gemma judge sends one
+call at a time (the Ollama server holds a single gemma4 instance): don't run it next to another gemma job. Record each audit in
 `audits.yaml`. PeptideMiner is not audited itself; its predictions are rescored against the golden dataset with
 the corrections our audits found.

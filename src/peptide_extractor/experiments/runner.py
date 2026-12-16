@@ -9,7 +9,7 @@ import subprocess
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional, Sequence
 
 import yaml
 from sqlmodel import Session, select
@@ -29,6 +29,9 @@ from peptide_extractor.experiments.runtime import (
 from peptide_extractor.experiments.scoring import HEADLINE_METRICS, RunScore, score_run
 from peptide_extractor.experiments.spec import BenchmarkSettings, ExperimentSpec
 from peptide_extractor.utils import get_utc_now
+
+if TYPE_CHECKING:
+    from peptide_extractor.golden_auditor import AuditJudge
 
 logger = logging.getLogger(__name__)
 
@@ -404,13 +407,16 @@ def audit_run(
     force: bool = False,
     max_unmatched_per_pmid: Optional[int] = 10,
     pmids: Optional[Sequence[str]] = None,
+    judge: Optional["AuditJudge"] = None,
     cache_path: Path = CACHE_PATH,
 ) -> ExtractionRun:
     """Run the golden disagreement audit (LLM calls) unless audits exist, then rescore.
 
     Existing audits in the DB are reused unless ``force=True``. Audit calls go through the
     LLM cache too, so re-auditing an unchanged run is free. ``pmids`` limits the audit to those
-    papers of the run (e.g. the pm_test20 papers of a pm_test23 run).
+    papers of the run (e.g. the pm_test20 papers of a pm_test23 run). ``judge`` (e.g. from
+    ``golden_auditor.load_judge``) replaces ``provider`` / ``model_name`` with full adjudicator
+    settings; audits are reused only from the same adjudicator model.
     """
     from peptide_extractor.pipeline import run_audit_adjusted_benchmark
 
@@ -434,6 +440,7 @@ def audit_run(
                 provider=provider,
                 model_name=model_name,
                 max_unmatched_per_pmid=max_unmatched_per_pmid,
+                judge=judge,
                 min_similarity=settings.min_similarity,
                 synthetic_sampling=settings.synthetic_sampling,
             )

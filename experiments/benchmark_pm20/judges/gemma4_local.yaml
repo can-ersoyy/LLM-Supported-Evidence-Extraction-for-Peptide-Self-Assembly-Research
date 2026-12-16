@@ -1,0 +1,18 @@
+# Audit judge: gemma4:26b on the Ollama server, same settings as the local extraction presets
+# (experiments/presets/local_ollama.yaml). Fields: golden_auditor.AuditJudge.
+#
+#   uv run python -m peptide_extractor.cli experiment audit <run_id> --corpus pm_test20 --max-unmatched 0 \
+#       --judge experiments/benchmark_pm20/judges/gemma4_local.yaml
+provider: ollama
+model_name: gemma4:26b
+base_url: http://localhost:11435     # tunnel to the shared GPU server; plain local Ollama: http://localhost:11434
+max_concurrency: 1                   # the Ollama server runs only one gemma4 instance: one call at a time
+temperature: 1.0                     # gemma vendor sampling; greedy decoding makes it loop
+top_k: 64
+top_p: 0.95
+think: false                         # hidden reasoning off: much faster
+num_ctx: 32768
+num_predict: 4096                    # a verdict is short; caps a runaway answer
+loop_guard: true                     # abort repetition loops, retry once with a new seed ...
+fallback_provider: google            # ... then hand that call to Gemini
+fallback_model_name: gemini-3.5-flash-lite
