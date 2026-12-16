@@ -100,7 +100,7 @@ def cost_by_phase(
 ) -> dict[str, Optional[float]]:
     """Split a run's usage into extraction and audit cost (USD).
 
-    ``audit_run`` records its stages under ``audit:<stage>`` keys, so a run that was audited
+    ``audit_run`` records its stages under ``audit:<judge model>:<stage>`` keys, so a run that was audited
     carries both phases in one ``usage_json``. ``cost_usd`` on the run covers extraction only
     (it is written before any audit), so audit cost has to be derived here. Keeping them apart
     matters for reporting: extraction is what a new paper costs, auditing is a one-off
@@ -451,8 +451,10 @@ def audit_run(
         run = s.get(ExtractionRun, run_identifier)
         assert run is not None
         usage = json.loads(run.usage_json or "{}")
+        # Keyed by judge model too: a second judge must not overwrite the first one's usage.
+        judge_model = judge.model_name if judge is not None else model_name
         for stage, st in runtime.usage.to_dict().items():
-            usage[f"audit:{stage}"] = st
+            usage[f"audit:{judge_model}:{stage}"] = st
         run.usage_json = json.dumps(usage)
         s.add(run)
         s.commit()
