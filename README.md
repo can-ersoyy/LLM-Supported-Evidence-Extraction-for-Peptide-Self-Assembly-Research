@@ -11,7 +11,7 @@
 ## Documentation Index
 
 ### Results
-- **[Results notebooks](notebooks/)**: `results.ipynb` (pm_test20, vs PeptideMiner) and `dev10.ipynb` (development set, raw vs audit-adjusted).
+- **[Results notebooks](notebooks/)**: `results.ipynb` (pm_test20: every method raw and audit-adjusted, vs PeptideMiner) and `dev10.ipynb` (development baseline, raw).
 
 ### System & Technical Guides
 - **[System Design & Pipeline Architecture](docs/project_notes/architecture.md)**:

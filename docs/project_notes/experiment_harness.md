@@ -229,7 +229,7 @@ papers that made no live LLM call.
 ### dev10 baseline with repeats (2026-12-15)
 
 3 fresh repeats of preset `gemini` (runs 1797338743 / 1797339135 / 1797339616), then
-`experiment audit gemini --max-unmatched 0`. Shown in `notebooks/dev10.ipynb`.
+`experiment audit gemini --max-unmatched 0`. (A test of the audit; audits are now run on `pm_test20` only, `notebooks/results.ipynb`.)
 
 | metric | raw (3 repeats) | audit-adjusted |
 | :-- | :-- | :-- |
@@ -267,6 +267,9 @@ made on `pm_test23` on 2026-12-14 (Gemini 3.5 Flash-Lite, fresh LLM calls, commi
 - `pm23_agentic` has 2 more fresh repeats (1797251581, 1797252351; with them Cond F1 34.8 ± 4.7) and a cached
   replay (1797246600, = `gemini@pm_test23`, the lucky 53.5 on all 23 papers); none of them are reported.
 - Scores on all 23 papers are no longer reported: the 3 dev10 papers were used for tuning.
+- Audits (2026-12-16): all 12 runs judged by gemma4:26b (`judges/gemma4_local.yaml`, 4076 verdicts, pinned in
+  `audits.yaml`). Audit-adjusted Cond F1: text 45.3 ± 3.2, visual 45.6 ± 1.0, agentic v0 40.5 ± 0.7, agentic v1
+  42.9 ± 4.5; agentic v1 gains most (precision 26.4 → 36.9). PeptideMiner not adjusted yet.
 
 Noise: None R varies by 20 pts between identical repeats, almost entirely from one large screening table
 (20460796: 182 / 123 / 178 of 210 `none` rows matched; repeat 1 dropped ~8 whole peptide rows).

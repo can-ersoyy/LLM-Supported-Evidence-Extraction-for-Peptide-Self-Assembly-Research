@@ -131,7 +131,7 @@ project/
 │   └── db/                        # SQLModel tables (see §4.2) + database.py (engine/sessions)
 ├── tests/                         # pytest suite (one test_*.py per module)
 ├── experiments/                   # Experiment specs: presets/ (ready to run), history/, benchmark_pm20/ (reported runs), scripts/, prices.yaml
-├── notebooks/                     # results.ipynb (pm_test20) + dev10.ipynb (raw vs audit-adjusted)
+├── notebooks/                     # results.ipynb (pm_test20, raw + audit-adjusted) + dev10.ipynb (dev baseline, raw)
 ├── data/                          # Git submodule (idp-data)
 │   ├── peptide-extractor.db       # Primary SQLite DB (Alembic-managed)
 │   ├── sync_db.py                 # Pull/push the DB to Azure Blob Storage
