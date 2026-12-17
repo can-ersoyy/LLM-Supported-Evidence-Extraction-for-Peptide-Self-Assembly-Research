@@ -68,8 +68,12 @@ def find_golden_data_problems(session: Session, pmids: Sequence[str]) -> list[st
     azure = azure_configured()
     readable: set[int] = set()
     has_content: set[int] = set()
+    broken: set[int] = set()
     for c in contents:
         if not c.blob_url:
+            continue
+        if c.is_broken:
+            broken.add(c.paper_id)
             continue
         has_content.add(c.paper_id)
         if azure or (DEFAULT_CACHE_DIR / extract_blob_name(c.blob_url)).exists():
@@ -86,6 +90,8 @@ def find_golden_data_problems(session: Session, pmids: Sequence[str]) -> list[st
 
     no_paper = [p for p in pmids if p not in paper_ids]
     no_text = [p for p in pmids if p in paper_ids and not has_content.intersection(paper_ids[p])]
+    broken_only = [p for p in no_text if broken.intersection(paper_ids[p])]
+    no_text = [p for p in no_text if p not in broken_only]
     unreadable = [
         p for p in pmids
         if has_content.intersection(paper_ids.get(p, [])) and not readable.intersection(paper_ids[p])
@@ -98,6 +104,11 @@ def find_golden_data_problems(session: Session, pmids: Sequence[str]) -> list[st
         problems.append(f"paper not in the database: {len(no_paper)}/{n} PMIDs ({_short(no_paper)})")
     if no_text:
         problems.append(f"no full text fetched: {len(no_text)}/{n} PMIDs ({_short(no_text)})")
+    if broken_only:
+        problems.append(
+            f"full text marked broken (paper_content.is_broken), none usable: "
+            f"{len(broken_only)}/{n} PMIDs ({_short(broken_only)})"
+        )
     if unreadable:
         problems.append(
             f"full text neither in {DEFAULT_CACHE_DIR} nor reachable (Azure not configured): "

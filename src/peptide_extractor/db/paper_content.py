@@ -1,4 +1,4 @@
-from typing import TYPE_CHECKING, Any, List, Optional, Union
+from typing import TYPE_CHECKING, Any, List, Optional, Sequence, Union
 from sqlmodel import Column, Field, Relationship, SQLModel, Session, String
 
 from peptide_extractor.db.database import get_records
@@ -75,14 +75,26 @@ def get_paper_contents(
     )
 
 
+def usable_contents(contents: Sequence[PaperContent]) -> List[PaperContent]:
+    """Drop PaperContent rows marked broken (``is_broken=True``); unchecked rows are kept."""
+    return [c for c in contents if not c.is_broken]
+
+
 def get_paper_content_by_paper_id(
     paper_id: int,
     session: Optional[Session] = None,
     format: Optional[str] = None,
+    include_broken: bool = False,
 ) -> Optional[PaperContent]:
-    """Retrieve a PaperContent record by paper ID, optionally filtered by format."""
+    """Retrieve a PaperContent record by paper ID, optionally filtered by format.
+
+    Rows marked ``is_broken=True`` are skipped unless ``include_broken`` is set, so a paper whose
+    only content is broken counts as having no content (extraction skips it, fetching retries it).
+    """
     filters: dict[str, Any] = {"paper_id": paper_id}
     if format is not None:
         filters["format"] = format
     records = get_records(PaperContent, session=session, **filters)
+    if not include_broken:
+        records = usable_contents(records)
     return records[0] if records else None

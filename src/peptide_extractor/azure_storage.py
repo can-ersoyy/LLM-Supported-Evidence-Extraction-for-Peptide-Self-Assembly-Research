@@ -15,7 +15,7 @@ import gzip
 import os
 from pathlib import Path
 from typing import Optional, Union
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
 from azure.storage.blob import BlobServiceClient, ContentSettings
@@ -56,11 +56,16 @@ def _write_local(blob_name: str, raw_bytes: bytes, cache_dir: Optional[Path] = N
 def extract_blob_name(
     blob_url_or_name: str, container_name: Optional[str] = None
 ) -> str:
-    """Extract blob name from either a full URL or a relative blob name/path."""
+    """Extract blob name from either a full URL or a relative blob name/path.
+
+    Blob URLs are percent-encoded (``blob_client.url`` turns ``(`` into ``%28`` and ``:`` into
+    ``%3A``), so the path of a URL is decoded back to the real blob name. Plain names are
+    returned as stored.
+    """
     cleaned = blob_url_or_name.strip()
     if cleaned.startswith("http://") or cleaned.startswith("https://"):
         parsed = urlparse(cleaned)
-        path = parsed.path.lstrip("/")
+        path = unquote(parsed.path).lstrip("/")
         parts = path.split("/", 1)
         return parts[1] if len(parts) > 1 else parts[0]
 
@@ -82,7 +87,7 @@ def parse_blob_url_or_name(
     cleaned = blob_url_or_name.strip()
     if cleaned.startswith("http://") or cleaned.startswith("https://"):
         parsed = urlparse(cleaned)
-        path = parsed.path.lstrip("/")
+        path = unquote(parsed.path).lstrip("/")
         parts = path.split("/", 1)
         if len(parts) > 1:
             detected_container = parts[0]

@@ -434,6 +434,17 @@ def test_golden_preflight(session, tmp_path, monkeypatch):
     session.commit()
     check_golden_data(session, ["11", "22"], "smoke2")  # no exception
 
+    # A paper whose only full text is marked broken is reported as such.
+    session.add(PaperMetadata(id=3, pmid="33", title="P3", is_open_access=True, status=PaperStatus.USABLE,
+                              dataset_subset=DatasetSubset.GOLDEN_BENCHMARK))
+    session.add(_entry(pmid="33", paper_id=3))
+    session.add(PaperContent(paper_id=3, format="pdf", source="openalex", blob_url="pdf/p3.pdf",
+                             is_broken=True, broken_reason="html page, not a PDF"))
+    session.commit()
+    assert preflight.find_golden_data_problems(session, ["11", "22", "33"]) == [
+        "full text marked broken (paper_content.is_broken), none usable: 1/3 PMIDs (33)",
+    ]
+
 
 def test_cost_by_phase_splits_extraction_and_audit():
     """Audit stages are recorded as 'audit:<stage>' and must be priced separately."""

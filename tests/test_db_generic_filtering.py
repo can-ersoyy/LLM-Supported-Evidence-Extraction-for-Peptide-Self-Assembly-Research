@@ -10,6 +10,7 @@ from peptide_extractor.db import (
     get_paper_contents,
     get_records,
 )
+from peptide_extractor.db.paper_content import get_paper_content_by_paper_id
 
 
 @pytest.fixture
@@ -175,6 +176,18 @@ def test_get_paper_contents_by_broken_flag(test_engine_and_session):
 
     unchecked = get_paper_contents(is_broken=None, session=session)
     assert sorted(c.id for c in unchecked) == [1, 3]
+
+
+def test_get_paper_content_by_paper_id_skips_broken(test_engine_and_session):
+    _, session = test_engine_and_session
+
+    # Paper 1 has an unchecked jats_xml row (1) and a broken pdf_text row (2).
+    assert get_paper_content_by_paper_id(1, session=session, format="pdf_text") is None
+    assert get_paper_content_by_paper_id(1, session=session).id == 1
+    broken = get_paper_content_by_paper_id(
+        1, session=session, format="pdf_text", include_broken=True
+    )
+    assert broken is not None and broken.id == 2
 
 
 def test_get_records_is_null_and_in_list(test_engine_and_session):

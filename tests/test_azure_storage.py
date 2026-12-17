@@ -27,6 +27,14 @@ class TestAzureStorageHelpers:
         url = "https://myaccount.blob.core.windows.net/paper-xmls/xml/ncbi/PMC1234567.xml.gz"
         assert extract_blob_name(url) == "xml/ncbi/PMC1234567.xml.gz"
 
+    def test_extract_blob_name_decodes_percent_encoded_url(self):
+        # blob_client.url percent-encodes DOI characters such as "(", ")" and ":"
+        url = "https://acct.blob.core.windows.net/papers/pdf/10_1023_a%3A1010454803579.pdf"
+        assert extract_blob_name(url) == "pdf/10_1023_a:1010454803579.pdf"
+        url = "https://acct.blob.core.windows.net/papers/pdf/10_1016_s0079-6603%2805%2980004-2.pdf"
+        assert extract_blob_name(url) == "pdf/10_1016_s0079-6603(05)80004-2.pdf"
+        assert parse_blob_url_or_name(url) == ("papers", "pdf/10_1016_s0079-6603(05)80004-2.pdf")
+
     def test_extract_blob_name_from_plain_name(self):
         name = "xml/ncbi/PMC1234567.xml.gz"
         assert extract_blob_name(name) == "xml/ncbi/PMC1234567.xml.gz"

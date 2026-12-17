@@ -38,7 +38,11 @@ from peptide_extractor.db import (
     get_session_context,
     init_db,
 )
-from peptide_extractor.db.paper_content import PaperContent, get_paper_contents
+from peptide_extractor.db.paper_content import (
+    PaperContent,
+    get_paper_contents,
+    usable_contents,
+)
 from peptide_extractor.golden_benchmark import (
     _match_entries_for_sequence,
     _values_match_normalized,
@@ -1319,7 +1323,9 @@ def audit_run_against_golden(
                     filters: dict[str, Any] = {"paper_id": pid}
                     if normalized_format is not None:
                         filters["format"] = normalized_format
-                    contents_by_paper[pid] = get_paper_contents(session=s, **filters)
+                    contents_by_paper[pid] = usable_contents(
+                        get_paper_contents(session=s, **filters)
+                    )
 
                 preferred_method = (
                     getattr(cand.llm_entry, "extraction_method", None)
