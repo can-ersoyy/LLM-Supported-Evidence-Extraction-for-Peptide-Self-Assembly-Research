@@ -66,6 +66,8 @@ def test_engine_and_session():
             paper_id=1,
             format="pdf_text",
             blob_url="https://azure.blob/paper-xmls/PMC1.pdf",
+            is_broken=True,
+            broken_reason="html page, not a PDF",
         )
         c3 = PaperContent(
             id=3,
@@ -162,6 +164,17 @@ def test_get_paper_contents_helper(test_engine_and_session):
     jats_xml_only = get_paper_contents(paper_id=1, format="jats_xml", session=session)
     assert len(jats_xml_only) == 1
     assert jats_xml_only[0].blob_url == "https://azure.blob/paper-xmls/PMC1.xml.gz"
+
+
+def test_get_paper_contents_by_broken_flag(test_engine_and_session):
+    _, session = test_engine_and_session
+
+    broken = get_paper_contents(is_broken=True, session=session)
+    assert [c.id for c in broken] == [2]
+    assert broken[0].broken_reason == "html page, not a PDF"
+
+    unchecked = get_paper_contents(is_broken=None, session=session)
+    assert sorted(c.id for c in unchecked) == [1, 3]
 
 
 def test_get_records_is_null_and_in_list(test_engine_and_session):

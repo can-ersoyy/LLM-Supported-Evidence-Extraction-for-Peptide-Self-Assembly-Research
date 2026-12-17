@@ -59,7 +59,7 @@ All database tables are defined as SQLModel classes under `src/peptide_extractor
 | `raw_provider_record` | `RawProviderRecord` | `db/raw_provider_record.py` | Raw search responses archived per provider/query before normalization. |
 | `paper_metadata` | `PaperMetadata` | `db/paper_metadata.py` | Canonical paper record (`doi`, `pmid`, `pmcid`, `title`, `abstract`, `status`, `dataset_subset`, `source_databases`). |
 | `paper_relevance` | `PaperRelevance` | `db/paper_relevance.py` | Abstract screening verdicts (`is_relevant`, `confidence`, `detected_clues`, `explanation`, `provider`, `model_name`, `run_identifier`). |
-| `paper_content` | `PaperContent` | `db/paper_content.py` | Full-text pointer (`format`: `"xml"` or `"pdf"`, `blob_url`, `pdf_url`, `source`, `run_identifier`). |
+| `paper_content` | `PaperContent` | `db/paper_content.py` | Full-text pointer (`format`: `"xml"` or `"pdf"`, `blob_url`, `pdf_url`, `source`, `run_identifier`; integrity flag `is_broken` (None = unchecked) + `broken_reason`). |
 | `peptide_entry` | `PeptideEntry` | `db/peptide_entry.py` | Extracted or manually curated peptide self-assembly records with 17+ experimental fields, `extraction_method`, and `evidence_span` JSON. |
 | `extraction_evaluation` | `ExtractionEvaluation` | `db/extraction_evaluation.py` | Automated evaluation metrics (`completeness_rate`, `groundness_rate`, `faithfulness_rate`) linked to `peptide_entry.id`. |
 | `golden_disagreement_audit` | `GoldenDisagreementAudit` | `db/golden_disagreement_audit.py` | Evidence-grounded VLM/LLM adjudicator verdicts auditing disagreements between LLM runs and golden-dataset records. |

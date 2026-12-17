@@ -28,6 +28,17 @@ class PaperContent(SQLModel, table=True):
         description="PDF URL of the content. Should be thought of as a backup in case xml doesn't exist",
     )
     run_identifier: Optional[int] = Field(default=None, index=True)
+    is_broken: Optional[bool] = Field(
+        default=None,
+        index=True,
+        description="Result of an integrity check of the stored file: True if it is not a usable "
+        "document (e.g. an HTML page or image saved as .pdf, truncated file), False if it passed, "
+        "None if never checked.",
+    )
+    broken_reason: Optional[str] = Field(
+        default=None,
+        description="Why the content was marked broken (e.g. 'html page, not a PDF').",
+    )
 
     paper: Optional["PaperMetadata"] = Relationship(back_populates="contents")
 
