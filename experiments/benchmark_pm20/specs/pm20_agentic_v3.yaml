@@ -1,0 +1,12 @@
+# pm_test20 benchmark (experiments/benchmark_pm20/).
+# Agentic pipeline v3 (on top of agentic_v2 + Batch 2 context-passing upgrades),
+# everything on Gemini 3.5 Flash-Lite.
+#
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm20_agentic_v3.yaml --cache refresh
+name: pm20_agentic_v3
+base: gemini
+hypothesis: >
+  Evaluate agentic_v3 (dev10 Cond F1 65.0 +- 3.0 vs v1 54.6 +- 2.5) on held-out pm_test20
+  across 3 fresh repeats against existing pm20_* methods and PeptideMiner.
+corpus: pm_test20
+repeats: 3
