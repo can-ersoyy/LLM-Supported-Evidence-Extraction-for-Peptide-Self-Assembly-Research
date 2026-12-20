@@ -1,8 +1,11 @@
 import base64
+from contextlib import nullcontext
 import logging
 import os
 from pathlib import Path
+import re
 import sys
+import threading
 from typing import Any, Dict, List, Optional, Tuple, Type, Union
 
 from langchain_core.callbacks import BaseCallbackHandler
@@ -53,9 +56,9 @@ class StreamingTokenPrinter(BaseCallbackHandler):
 
 OPENAI_PROVIDERS = ("openai", "open_ai", "open-ai")
 
-# OpenAI reasoning models (o-series, gpt-5 family) only accept the default sampling settings
+# OpenAI reasoning models (o-series, gpt-5+ families) only accept the default sampling settings
 # and answer a request carrying e.g. ``temperature=0`` with HTTP 400.
-_OPENAI_REASONING_PREFIXES = ("o1", "o3", "o4", "gpt-5")
+_OPENAI_REASONING_RE = re.compile(r"^(?:o[1-9]|gpt-(?:[5-9]|[1-9]\d))")
 _OPENAI_SAMPLING_PARAMS = ("temperature", "top_p")
 
 
@@ -66,11 +69,11 @@ def is_openai_provider(provider: Optional[str]) -> bool:
 def openai_rejects_sampling(model_name: Optional[str], params: Optional[Dict[str, Any]] = None) -> bool:
     """True for OpenAI models that reject ``temperature`` / ``top_p`` (reasoning models).
 
-    ``gpt-5*-chat`` models and gpt-5 models with ``reasoning_effort="none"`` accept them.
-    Unknown models are handled at call time (see ``LLMController._drop_openai_sampling``).
+    ``gpt-5*-chat`` / ``gpt-6*-chat`` models and reasoning models with ``reasoning_effort="none"``
+    accept them. Unknown models are handled at call time (see ``LLMController._drop_openai_sampling``).
     """
     model = (model_name or "").lower().strip()
-    if not model.startswith(_OPENAI_REASONING_PREFIXES) or "chat" in model:
+    if not _OPENAI_REASONING_RE.match(model) or "chat" in model:
         return False
     params = params or {}
     effort = params.get("reasoning_effort") or (params.get("reasoning") or {}).get("effort")
@@ -286,6 +289,7 @@ class LLMController:
             # v2: truncated retries go to the fallback; new key so pre-fix cached retries are not reused.
             self.model_options["loop_guard_retry_check"] = RETRY_MIN_KEEP
 
+        self._sampling_lock = threading.Lock()
         self._build_structured_llm()
 
     def _build_structured_llm(self) -> None:
@@ -385,19 +389,29 @@ class LLMController:
                     f"{self.fallback.model_name}"
                 )
                 return self.fallback._invoke(messages, callbacks)
+        lock = getattr(self, "_sampling_lock", None) or nullcontext()
+
         def call(config: Optional[dict]) -> Any:
-            # self.structured_llm is read on every attempt: _drop_openai_sampling replaces it.
+            with lock:
+                structured = self.structured_llm
             return (
-                self.structured_llm.invoke(messages, config=config)
+                structured.invoke(messages, config=config)
                 if config is not None
-                else self.structured_llm.invoke(messages)
+                else structured.invoke(messages)
             )
 
         def openai_call(config: Optional[dict]) -> Any:
+            with lock:
+                used_llm = self.llm
+                structured = self.structured_llm
             try:
-                return call(config)
+                return (
+                    structured.invoke(messages, config=config)
+                    if config is not None
+                    else structured.invoke(messages)
+                )
             except Exception as exc:
-                if not (is_unsupported_sampling_error(exc) and self._drop_openai_sampling()):
+                if not (is_unsupported_sampling_error(exc) and self._drop_openai_sampling(used_llm)):
                     raise
                 return call(config)
 
@@ -405,22 +419,30 @@ class LLMController:
             messages, callbacks, openai_call if is_openai_provider(self.provider) else call
         )
 
-    def _drop_openai_sampling(self) -> bool:
+    def _drop_openai_sampling(self, failed_llm: Optional[BaseChatModel] = None) -> bool:
         """Rebuild the OpenAI model without temperature/top_p after the API rejected them.
 
-        Covers reasoning models ``openai_rejects_sampling`` does not know by name. Returns
-        False if there was nothing to drop (the error is then re-raised).
+        Covers reasoning models ``openai_rejects_sampling`` does not know by name. Thread-safe
+        for parallel visual calls: if another thread already dropped the params while this
+        request was in flight, returns True so this call retries with the rebuilt client.
+        Returns False if there was nothing to drop (the error is then re-raised).
         """
-        update = {p: None for p in _OPENAI_SAMPLING_PARAMS if getattr(self.llm, p, None) is not None}
-        if not update:
-            return False
-        logger.warning(
-            f"{self.stage}: OpenAI model {self.model_name} rejected {sorted(update)}; "
-            "retrying with the model defaults"
-        )
-        self.llm = self.llm.model_copy(update=update)
-        self._build_structured_llm()
-        return True
+        lock = getattr(self, "_sampling_lock", None) or nullcontext()
+        with lock:
+            if failed_llm is not None and self.llm is not failed_llm:
+                return True
+            update = {
+                p: None for p in _OPENAI_SAMPLING_PARAMS if getattr(self.llm, p, None) is not None
+            }
+            if not update:
+                return False
+            logger.warning(
+                f"{self.stage}: OpenAI model {self.model_name} rejected {sorted(update)}; "
+                "retrying with the model defaults"
+            )
+            self.llm = self.llm.model_copy(update=update)
+            self._build_structured_llm()
+            return True
 
     def _invoke_once(self, messages: List[BaseMessage], callbacks: Optional[list], call: Any) -> Any:
         from peptide_extractor.experiments.runtime import (

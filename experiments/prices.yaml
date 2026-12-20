@@ -9,4 +9,4 @@ models:
   "hf.co/Qwen/Qwen3-VL-8B-Instruct-GGUF:Q8_0": {input_per_mtok: 0.0, output_per_mtok: 0.0}
   # OpenAI: fill in from https://openai.com/api/pricing (standard tier, USD per 1M tokens),
   # with the exact model id used in the spec. Reasoning tokens are billed (and counted) as output.
-#  <openai-model-id>:     {input_per_mtok: <fill in>, output_per_mtok: <fill in>}
+  gpt-6-luna:     {input_per_mtok: 0.1, output_per_mtok: 0.5}

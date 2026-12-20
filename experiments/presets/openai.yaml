@@ -26,9 +26,9 @@ extraction:
   # FILL IN: the OpenAI model id to test (check https://platform.openai.com/docs/models;
   # it must be a vision model, tables and figures are sent as images). gpt-5-mini is a placeholder.
   provider: openai
-  model_name: gpt-5-mini
+  model_name: gpt-6-luna
   table_provider: openai                      # model for table images (figures follow tables)
-  table_model_name: gpt-5-mini                # FILL IN: same id as model_name (or another vision model)
+  table_model_name: gpt-6-luna                # FILL IN: same id as model_name (or another vision model)
 
   # --- Pipeline mode (as in gemini) ---------------------------------------------------
   agentic: true

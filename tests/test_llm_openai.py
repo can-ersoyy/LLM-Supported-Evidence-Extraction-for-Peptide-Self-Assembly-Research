@@ -222,7 +222,9 @@ def test_pdf_bytes_reach_openai_as_file_part():
         ("o3-mini", {}, True),
         ("o4-mini", {}, True),
         ("gpt-5-mini", {}, True),
+        ("gpt-6-luna", {}, True),
         ("gpt-5-chat-latest", {}, False),
+        ("gpt-6-chat", {}, False),
         ("gpt-5-mini", {"reasoning_effort": "none"}, False),
     ],
 )
@@ -271,3 +273,49 @@ def test_other_bad_requests_are_not_retried():
 def test_is_unsupported_sampling_error():
     assert is_unsupported_sampling_error(Exception("Unsupported parameter: 'top_p' is not supported"))
     assert not is_unsupported_sampling_error(Exception("Rate limit exceeded"))
+
+
+def test_parallel_calls_all_retry_after_rejected_temperature():
+    """All concurrent threads hitting 400 on an unknown model must retry once sampling is dropped."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    barrier = threading.Barrier(3)
+    lock = threading.Lock()
+    requests: list[dict] = []
+    error = {
+        "error": {
+            "message": "Unsupported value: 'temperature' does not support 0.0 with this model. "
+            "Only the default (1) value is supported.",
+            "type": "invalid_request_error",
+            "param": "temperature",
+            "code": "unsupported_value",
+        }
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        with lock:
+            requests.append(body)
+        if "temperature" in body:
+            # Force all 3 threads to send temperature=0.0 before any thread drops it.
+            barrier.wait(timeout=5)
+            return httpx.Response(400, json=error)
+        return httpx.Response(200, json=_completion(json.dumps(RELEVANT)))
+
+    controller = LLMController(
+        provider="openai",
+        model_name="future-reasoner",
+        api_key="sk-test",
+        structured_output=RelevanceResult,
+        system_prompt="sys",
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        max_retries=0,
+    )
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        results = list(pool.map(lambda i: controller.classify_paper(f"T{i}", "A"), range(3)))
+
+    assert len(results) == 3 and all(r.is_relevant for r in results)
+    assert sum("temperature" in r for r in requests) == 3
+    assert sum("temperature" not in r for r in requests) == 3
