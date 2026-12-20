@@ -68,25 +68,70 @@ def _is_pure_scheme_figure(caption_text: str) -> bool:
     return bool(_SCHEME_PREFIX_RE.search(caption_text) or _SCHEME_CAPTION_RE.search(caption_text))
 
 
+_FLOAT_LABEL_RE = re.compile(
+    r"\b(?P<kind>table|figure|fig\.?)\s*(?P<num>S?\d+[A-Za-z]?)\b",
+    re.IGNORECASE,
+)
+
+
+def _float_reference_pattern(caption_text: str) -> re.Pattern[str] | None:
+    """Build a regex matching prose references to the table/figure named in ``caption_text``."""
+    if not caption_text:
+        return None
+    m = _FLOAT_LABEL_RE.search(caption_text[:120])
+    if not m:
+        return None
+    kind = m.group("kind").lower()
+    num = re.escape(m.group("num"))
+    if kind.startswith("table"):
+        return re.compile(rf"\btable\s*{num}(?![0-9A-Za-z])", re.IGNORECASE)
+    return re.compile(rf"\bfig(?:ure|\.)?\s*{num}(?![0-9A-Za-z])", re.IGNORECASE)
+
+
 def _extract_table_context(
-    prose_text: str, table_id: str, caption_text: str, window_lines: int = 8
+    prose_text: str,
+    table_id: str,
+    caption_text: str,
+    window_lines: int = 8,
+    max_chars: int = 2400,
 ) -> str:
-    """Grab surrounding lines (footnotes, legends, nearby prose) around a table anchor."""
+    """Gather float footnotes/legends plus document-wide prose references to this table/figure."""
     if not prose_text:
         return ""
     lines = prose_text.splitlines()
-    hit_indices = [i for i, ln in enumerate(lines) if table_id in ln]
-    if not hit_indices:
+    selected: list[str] = []
+    seen: set[str] = set()
+
+    def _add(raw_line: str) -> None:
+        cleaned = raw_line.strip()
+        if not cleaned or cleaned in seen or (caption_text and cleaned in caption_text):
+            return
+        seen.add(cleaned)
+        selected.append(cleaned)
+
+    ref_re = _float_reference_pattern(caption_text)
+    anchor_indices = [i for i, ln in enumerate(lines) if table_id in ln]
+
+    if ref_re is not None:
+        # First include a tight local window around the anchor for immediate footnotes/legends.
+        for idx in anchor_indices[:1]:
+            for ln in lines[max(0, idx - 2) : min(len(lines), idx + 3)]:
+                _add(ln)
+        # Then pull every prose line across the document that mentions e.g. "Table 1" / "Fig. 2".
+        for ln in lines:
+            if ref_re.search(ln):
+                _add(ln)
+
+    if not selected and anchor_indices:
+        idx = anchor_indices[0]
+        start = max(0, idx - window_lines)
+        end = min(len(lines), idx + window_lines + 1)
+        for ln in lines[start:end]:
+            _add(ln)
+
+    if not selected:
         return ""
-    idx = hit_indices[0]
-    start = max(0, idx - window_lines)
-    end = min(len(lines), idx + window_lines + 1)
-    snippet = "\n".join(
-        ln.strip()
-        for ln in lines[start:end]
-        if ln.strip() and ln.strip() not in caption_text
-    )
-    return snippet[:1500]
+    return "\n".join(selected)[:max_chars]
 
 
 def _count_table_cells(table_res: Any) -> int:
@@ -337,6 +382,8 @@ class ExtractionOrchestrator:
                         figure_id=fig_id,
                         caption_text=caption_text,
                         image_block=image_block,
+                        registry=registry,
+                        figure_context=fig_ctx,
                         filename=filename,
                     )
                     logger.info(

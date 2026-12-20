@@ -1,0 +1,8 @@
+name: agentic_v3_luna
+base: openai
+corpus: dev10
+repeats: 3
+hypothesis: >
+  Exact same agentic_v3 pipeline as experiments/history/gemini/agentic_v3.yaml,
+  with every agent role on OpenAI gpt-6-luna ($0.10 / $0.50 per 1M tokens)
+  instead of Gemini 3.5 Flash-Lite ($0.30 / $2.50 per 1M tokens).

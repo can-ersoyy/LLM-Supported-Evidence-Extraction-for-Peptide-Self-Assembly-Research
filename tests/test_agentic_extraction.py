@@ -1500,6 +1500,62 @@ def test_is_pure_scheme_figure_keeps_multipanel_phase_diagrams():
     )
 
 
+def test_extract_table_context_retrieves_document_wide_cross_refs():
+    from peptide_extractor.agentic.orchestrator import _extract_table_context
+
+    prose = "\n".join(
+        [
+            "[sec-1/p-0] All peptides were dissolved in DMSO at 5% v/v and diluted into water (Table 1).",
+            "[sec-1/p-1] Table 10 summarizes unrelated computational data.",
+            *[f"[sec-2/p-{i}] Filler sentence {i}." for i in range(15)],
+            "[sec-3/table-0] Table 1. Gelation summary.",
+            "[sec-3/p-20] Note: values in parentheses indicate MGC in mg/ml.",
+            "[sec-4/p-0] As shown in Fig. 2, Boc-FF forms spheres at 50/50 ethanol/water.",
+        ]
+    )
+    tbl_ctx = _extract_table_context(prose, "table-0", "Table 1. Gelation summary.")
+    assert "dissolved in DMSO at 5% v/v" in tbl_ctx
+    assert "values in parentheses indicate MGC" in tbl_ctx
+    assert "Table 10 summarizes" not in tbl_ctx
+
+    fig_ctx = _extract_table_context(prose, "fig-2", "Figure 2. Phase diagram.")
+    assert "Boc-FF forms spheres at 50/50 ethanol/water" in fig_ctx
+
+
+def test_figure_derender_includes_registry_and_context():
+    from peptide_extractor.agentic.agents import FigureExtractorAgent
+    from peptide_extractor.agentic.schemas import FigureTranscription
+
+    captured: list = []
+    mock_ctrl = MagicMock()
+
+    def _fake_extract(blocks, **kwargs):
+        captured.append(blocks)
+        return FigureTranscription(figure_kind="phase_diagram", points=[])
+
+    mock_ctrl.extract_peptides.side_effect = _fake_extract
+    cfg = AgenticExtractionConfig(figure_derender=True)
+    registry = EntityRegistryResult(
+        peptides=[PeptideAlias(label="1a", sequence="FF", n_terminal="Boc", c_terminal="Free")]
+    )
+    with patch("peptide_extractor.agentic.agents.LLMController", return_value=mock_ctrl):
+        agent = FigureExtractorAgent(cfg)
+        agent.derender(
+            figure_id="fig-1",
+            caption_text="Figure 1. Phase diagram.",
+            image_block={"type": "image_url", "image_url": {"url": "data:image/png;base64,X"}},
+            registry=registry,
+            figure_context="Peptide 1a was tested in Ethanol/H2O mixtures.",
+        )
+
+    assert len(captured) == 1
+    prompt_text = captured[0][0]["text"]
+    assert "1a" in prompt_text
+    assert "Boc" in prompt_text
+    assert "Ethanol/H2O mixtures" in prompt_text
+
+
+
 
 def test_split_blocks_preserves_multiline_figure_caption():
     from peptide_extractor.extraction import _split_blocks_for_visual_extraction

@@ -725,6 +725,8 @@ class FigureExtractorAgent:
         figure_id: str,
         caption_text: str,
         image_block: dict[str, Any],
+        registry: EntityRegistryResult | None = None,
+        figure_context: str = "",
         filename: str = "paper.pdf",
     ) -> FigureTranscription:
         """First pass of ``figure_derender``: transcribe every plotted point / grid cell."""
@@ -737,11 +739,24 @@ class FigureExtractorAgent:
                 system_prompt=FIGURE_DERENDER_SYSTEM_PROMPT,
             )
         caption_block = caption_text.strip() if caption_text and caption_text.strip() else "(No caption provided)"
+        reg_block = (
+            f"Peptide Registry (compound labels/sequences to recognize in legends):\n"
+            f"{format_entity_registry_summary(registry.peptides)}\n\n"
+            if registry and registry.peptides
+            else ""
+        )
+        ctx_block = (
+            f"Figure Discussion / Context from Paper:\n{figure_context.strip()}\n\n"
+            if figure_context and figure_context.strip()
+            else ""
+        )
         blocks = [
             {
                 "type": "text",
                 "text": (
+                    f"{reg_block}"
                     f"Figure location ID: [{figure_id}]\nFigure Caption:\n{caption_block}\n\n"
+                    f"{ctx_block}"
                     "Transcribe the attached figure."
                 ),
             },

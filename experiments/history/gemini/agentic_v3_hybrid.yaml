@@ -1,0 +1,18 @@
+name: agentic_v3_hybrid
+base: openai
+corpus: dev10
+repeats: 1
+hypothesis: >
+  Hybrid model assignment on agentic_v3:
+  - Scout + Prose + Figures on OpenAI gpt-6-luna (stronger prose recall +10.4, figure recall +2.8,
+    assembling recall +13.7, and 2x cheaper than flash-lite).
+  - Tables on Google gemini-3.5-flash-lite (rock-solid 45.5% [44.7-46.0] table recall and tight
+    variance on large screening tables like 20460796, vs gpt-6-luna's 8.1-45.3% swing).
+extraction:
+  provider: openai
+  model_name: gpt-6-luna
+  table_provider: google
+  table_model_name: gemini-3.5-flash-lite
+  agentic_config:
+    figure_provider: openai
+    figure_model_name: gpt-6-luna

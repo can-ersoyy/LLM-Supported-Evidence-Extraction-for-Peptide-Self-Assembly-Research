@@ -1,0 +1,11 @@
+name: agentic_v3
+base: agentic_v2
+corpus: dev10
+repeats: 3
+hypothesis: >
+  Batch 2 context-passing upgrades on top of agentic_v2 (2254272):
+  (1) replace the +-8-line float anchor window in _extract_table_context() with document-wide
+  cross-reference retrieval for "Table K" / "Fig. K" references (plus a +-2-line local footnote
+  window around the float anchor),
+  (2) pass EntityRegistry and figure_context into FigureExtractorAgent.derender() so first-pass
+  visual transcription knows compound labels/aliases and experimental context.
