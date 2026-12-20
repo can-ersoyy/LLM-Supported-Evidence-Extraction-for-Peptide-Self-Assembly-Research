@@ -37,6 +37,15 @@ _SCHEME_CAPTION_RE = re.compile(
     re.IGNORECASE,
 )
 
+_EXPERIMENTAL_FIGURE_RE = re.compile(
+    r"\b(?:phase\s+diagram|hydrogel|organogel|gelat(?:ion|or)|micrograph|morpholog|self-?assembl|"
+    r"nanospher|nanotub|nanofib|fiber|fibre|vesicl|tube|ribbon|tem|sem|afm|cryo-?em|"
+    r"precipitat|solubil|vial|invert|inversion)\b",
+    re.IGNORECASE,
+)
+
+_SCHEME_PREFIX_RE = re.compile(r"^\s*(?:scheme|chart)\s*[0-9ivx]+", re.IGNORECASE)
+
 
 def _record_stage_error(trace: Any, stage: str, filename: str, exc: BaseException) -> None:
     """Log a failed (non-fatal) stage and note it in the trace."""
@@ -48,6 +57,15 @@ def _record_stage_error(trace: Any, stage: str, filename: str, exc: BaseExceptio
 def _is_scheme_figure(caption_text: str) -> bool:
     """Return True if a figure caption looks like a chemical structure or synthesis scheme."""
     return bool(caption_text and _SCHEME_CAPTION_RE.search(caption_text))
+
+
+def _is_pure_scheme_figure(caption_text: str) -> bool:
+    """Return True only when a figure is purely a structure/synthesis scheme (safe to skip)."""
+    if not caption_text:
+        return False
+    if _EXPERIMENTAL_FIGURE_RE.search(caption_text):
+        return False
+    return bool(_SCHEME_PREFIX_RE.search(caption_text) or _SCHEME_CAPTION_RE.search(caption_text))
 
 
 def _extract_table_context(
@@ -236,10 +254,16 @@ class ExtractionOrchestrator:
         # ------------------------------------------------------------------
         # Stage 2: Scoped Extraction (Per-Table + Per-Figure -> Prose)
         # ------------------------------------------------------------------
-        active_figures = figure_items if self.config.enable_figure_extraction else []
+        active_figures = (
+            [item for item in figure_items if not _is_pure_scheme_figure(item[1])]
+            if self.config.enable_figure_extraction
+            else []
+        )
+        skipped_schemes = len(figure_items) - len(active_figures) if self.config.enable_figure_extraction else 0
         logger.info(
             f"[Orchestrator] Stage 2: Running extraction "
-            f"(tables={len(table_items)}, figures={len(active_figures)}) for {filename}"
+            f"(tables={len(table_items)}, figures={len(active_figures)}, "
+            f"schemes_skipped={skipped_schemes}) for {filename}"
         )
         all_entries: list[PeptideLLMEntry] = []
         visual_entries: list[PeptideLLMEntry] = []

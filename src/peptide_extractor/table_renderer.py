@@ -127,6 +127,40 @@ def _expand_table_rect_from_caption(
     return min(page_rect.y1, table_y1 + max(240.0, page_height * 0.45))
 
 
+def _expand_table_footnotes(
+    page: Any,
+    table_y1: float,
+    upper_bound: float,
+    padding: float,
+    max_footnote_height: float = 110.0,
+) -> float:
+    """Extend a table bottom edge over contiguous footnote lines below ``table_y1``."""
+    base_y1 = min(upper_bound, table_y1 + max(padding, 35.0))
+    limit_y1 = min(upper_bound, table_y1 + max_footnote_height)
+    if limit_y1 <= base_y1:
+        return base_y1
+    try:
+        blocks = sorted(
+            (b for b in page.get_text("blocks") if len(b) >= 7 and b[6] == 0),
+            key=lambda b: b[1],
+        )
+    except Exception:
+        return base_y1
+    foot_marker_re = re.compile(r"^\s*(?:[a-z]\s|[*†‡§#]|\d+[a-z]?\s|note\b|abbrev)", re.I)
+    y1 = base_y1
+    for b in blocks:
+        by0, by1, text = float(b[1]), float(b[3]), str(b[4]).strip()
+        if by1 <= table_y1:
+            continue
+        if by0 > y1 + 18.0 or by1 > limit_y1:
+            break
+        if foot_marker_re.match(text):
+            y1 = max(y1, by1 + padding)
+        elif len(text.split()) >= 25:
+            break
+    return min(upper_bound, y1)
+
+
 def crop_tables_from_pdf(
     root_node: RootNode,
     pdf_input: bytes | str | Path,
@@ -200,7 +234,7 @@ def crop_tables_from_pdf(
                 upper_bound = min(page_rect.y1, next_tops[0] - 4.0) if next_tops else page_rect.y1
 
                 if not used_caption_fallback and (table_y1 - table_y0) >= 60.0:
-                    y1 = min(upper_bound, table_y1 + max(padding, 35.0))
+                    y1 = _expand_table_footnotes(page, table_y1, upper_bound, padding)
                 else:
                     y1 = min(
                         upper_bound,
@@ -327,7 +361,9 @@ def _expand_caption_only_figure_rect(
 
 
 _FLOAT_CAPTION_RE = re.compile(r"^\s*(table|figure|fig\.|scheme|chart)\s*[0-9ivx]+", re.I)
-_PANEL_REF_RE = re.compile(r"\(([a-h])\)")
+_PANEL_REF_RE = re.compile(
+    r"\(([A-Ha-h])\)|(?:^|[.;]\s+|\band\s+)([a-h]),\s+(?=[A-Z])"
+)
 
 
 def _is_body_text_block(block: Any, page_width: float) -> bool:
@@ -342,7 +378,12 @@ def _is_float_caption_block(block: Any) -> bool:
 
 
 def _caption_is_multi_panel(caption: str | None) -> bool:
-    return len(set(_PANEL_REF_RE.findall(caption or ""))) >= 2
+    letters = {
+        (g1 or g2).lower()
+        for g1, g2 in _PANEL_REF_RE.findall(caption or "")
+        if g1 or g2
+    }
+    return len(letters) >= 2
 
 
 def _extend_multi_panel_figure_top(

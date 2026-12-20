@@ -749,9 +749,8 @@ def test_orchestrator_runs_figure_extractor_and_attaches_schemes_to_scout():
     )
 
     figure_mock = MagicMock()
-    # Scheme figure returns empty rows; phase-diagram figure returns 2 points (1 sphere + 1 none)
+    # Scheme 1 is skipped before FigureExtractorAgent; only the phase-diagram figure runs
     figure_mock.run.side_effect = [
-        TableExtractionResult(rows=[]),
         TableExtractionResult(
             rows=[
                 CompactTableRow(
@@ -792,10 +791,11 @@ def test_orchestrator_runs_figure_extractor_and_attaches_schemes_to_scout():
     assert len(scout_kwargs["scheme_images"]) == 1
     assert scout_kwargs["scheme_images"][0][0] == "sec-0/fig-0"
 
-    # TableExtractorAgent ran ONLY on the table, FigureExtractorAgent ran on BOTH figures
+    # TableExtractorAgent ran ONLY on the table, FigureExtractorAgent skipped Scheme 1
     assert table_mock.run.call_count == 1
-    assert figure_mock.run.call_count == 2
-    assert trace.figures_processed == 2
+    assert figure_mock.run.call_count == 1
+    assert figure_mock.run.call_args.kwargs["figure_id"] == "sec-1/fig-1"
+    assert trace.figures_processed == 1
 
     # Final entries include 1 table row + 2 figure phase-diagram rows
     assert trace.final_entry_count == 3
@@ -1485,6 +1485,20 @@ def test_expanded_mw_residues_and_caps():
     assert abs(mw_palm - (estimate_peptide_mw("FF") + 238.4088 + 222.4130)) < 0.01
     assert normalize_terminal_cap("2-naphthaleneacetic acid", is_n_term=True) == "Nap"
     assert normalize_terminal_cap("naphthalene", is_n_term=True) == "Nap"
+
+
+def test_is_pure_scheme_figure_keeps_multipanel_phase_diagrams():
+    from peptide_extractor.agentic.orchestrator import _is_pure_scheme_figure
+
+    assert _is_pure_scheme_figure("Scheme 1. Chemical structures of peptide amphiphiles 1-2.")
+    assert _is_pure_scheme_figure("Figure 1. Chemical structure of Boc-FF.")
+    assert not _is_pure_scheme_figure(
+        "Figure 1. (a) Chemical structure of Boc-FF. (b) Phase diagram in ethanol/water."
+    )
+    assert not _is_pure_scheme_figure(
+        "Figure 2. Molecular structure and hydrogelation / TEM micrographs."
+    )
+
 
 
 def test_split_blocks_preserves_multiline_figure_caption():

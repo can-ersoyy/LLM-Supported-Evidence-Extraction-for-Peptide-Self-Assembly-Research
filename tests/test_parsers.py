@@ -811,4 +811,70 @@ def test_crop_tables_from_pdf_bounds_y1_and_supports_caption_fallback():
     assert 130 <= cropped_img.height < 400
 
 
+def test_parse_xml_preserves_floats_group_and_multiple_table_notes():
+    jats_with_floats = """<?xml version="1.0" encoding="UTF-8"?>
+    <article>
+      <body>
+        <sec><title>Results</title><p>See Table 1 and Fig. 1.</p></sec>
+      </body>
+      <floats-group>
+        <table-wrap id="T1">
+          <caption><p>Table 1. Screening.</p></caption>
+          <table>
+            <thead><tr><th>Seq</th><th>Type</th></tr></thead>
+            <tbody><tr><td>FF</td><td>hydrogel</td></tr></tbody>
+          </table>
+          <table-wrap-foot>
+            <note><p>a Measured at 25 C.</p></note>
+            <note><p>b MGC in parentheses.</p></note>
+          </table-wrap-foot>
+        </table-wrap>
+        <fig id="F1">
+          <caption><p>Figure 1. Phase diagram.</p></caption>
+        </fig>
+      </floats-group>
+    </article>
+    """
+    root = parse_xml(jats_with_floats)
+    tables = [c for c in root.children if isinstance(c, TableNode)]
+    figs = [c for c in root.children if isinstance(c, ImageNode)]
+    assert len(tables) == 1
+    assert len(figs) == 1
+    assert tables[0].id == "table-0"
+    assert figs[0].id == "fig-0"
+    assert "Measured at 25 C." in tables[0].footnotes
+    assert "MGC in parentheses." in tables[0].footnotes
+
+
+def test_caption_is_multi_panel_supports_uppercase_and_nature_style():
+    from peptide_extractor.table_renderer import _caption_is_multi_panel
+
+    assert _caption_is_multi_panel("Fig. 1 (a) Phase diagram. (b) TEM image.")
+    assert _caption_is_multi_panel("Figure 2 (A) Gelation map; (B) AFM micrograph.")
+    assert _caption_is_multi_panel("a, Phase diagram of FF. b, Cryo-EM image.")
+    assert not _caption_is_multi_panel("Figure 3. A single representative hydrogel.")
+
+
+def test_expand_table_footnotes_captures_contiguous_markers():
+    import fitz
+    from peptide_extractor.table_renderer import _expand_table_footnotes
+
+    doc = fitz.open()
+    page = doc.new_page(width=600, height=800)
+    page.insert_text((50, 345), "a Concentration in mg/ml.", fontsize=9)
+    page.insert_text((50, 365), "b Incubated for 24 h at 25 C.", fontsize=9)
+    page.insert_text((50, 385), "c Values in parentheses indicate MGC.", fontsize=9)
+    page.insert_text(
+        (50, 440),
+        "This is a long body paragraph that continues the discussion of the experimental results "
+        "in great detail across many words so it should stop footnote expansion.",
+        fontsize=9,
+    )
+    y1 = _expand_table_footnotes(page, table_y1=300.0, upper_bound=780.0, padding=8.0)
+    doc.close()
+    assert y1 > 385.0
+    assert y1 < 430.0
+
+
+
 

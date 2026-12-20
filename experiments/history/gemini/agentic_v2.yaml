@@ -1,0 +1,13 @@
+name: agentic_v2
+base: gemini
+corpus: dev10
+repeats: 3
+hypothesis: >
+  Batch 1 zero-extra-token fixes on top of the gemini reference (agentic_v1):
+  (1) skip chemical structure/synthesis schemes before FigureExtractorAgent,
+  (2) expand multi-panel figure caption detection to uppercase (A)/(B) and Nature-style labels,
+  (3) extend PDF table bottom crop over contiguous footnote markers (up to 110 pt),
+  (4) include JATS <front> (title/abstract) in extraction blocks, parse sibling <floats-group>,
+  and preserve all <table-wrap-foot>/<note> tags.
+  Expected: higher precision and lower cost/paper from skipped schemes, plus better recall on
+  papers with uppercase multi-panel figures, multi-line table footnotes, or <floats-group> XML.

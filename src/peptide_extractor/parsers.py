@@ -158,8 +158,15 @@ def parse_table_node(id: str, parent_id: str | None, table_tag: Tag) -> TableNod
     caption_tag = table_tag.find(["caption", "head", "figDesc"])
     caption = caption_tag.get_text(separator=" ", strip=True) if caption_tag else ""
 
-    foot_tag = table_tag.find(["table-wrap-foot", "note"])
-    footnotes = foot_tag.get_text(separator=" ", strip=True) if foot_tag else ""
+    foot_tags = table_tag.find_all(["table-wrap-foot", "note"])
+    foot_parts = list(
+        dict.fromkeys(
+            txt
+            for tag in foot_tags
+            if (txt := tag.get_text(separator=" ", strip=True))
+        )
+    )
+    footnotes = "\n".join(foot_parts)
 
     tr_tags = table_tag.find_all("tr")
     row_tags = tr_tags if tr_tags else table_tag.find_all("row")
@@ -377,6 +384,24 @@ def parse_xml(xml_string: str, include_front: bool = False) -> RootNode:
         return node
 
     root_node = _parse(root_tag)
+    if root_node is not None and getattr(root_tag, "name", None) == "body":
+        # JATS articles often place all <table-wrap> and <fig> elements in a sibling <floats-group>
+        article_parent = root_tag.parent
+        floats_group = (
+            article_parent.find("floats-group", recursive=False)
+            if article_parent is not None
+            else None
+        )
+        if floats_group is not None:
+            table_idx = sum(1 for c in root_node.children if isinstance(c, TableNode))
+            fig_idx = sum(1 for c in root_node.children if isinstance(c, ImageNode))
+            for child in floats_group.find_all(recursive=False):
+                if is_table_tag(child):
+                    _parse(child, root_node, root_node.id, table_idx)
+                    table_idx += 1
+                elif is_image_figure_tag(child):
+                    _parse(child, root_node, root_node.id, fig_idx)
+                    fig_idx += 1
     if include_front and root_node is not None:
         front_sec = _extract_front_section(xml_string)
         if front_sec is not None:
@@ -937,7 +962,7 @@ def to_extraction_ready_blocks(
     grobid_url: str | None = None,
     backend: str = "grobid",
     include_table_text_when_image: bool = False,
-    include_front: bool = False,
+    include_front: bool = True,
 ) -> list[dict[str, Any]]:
     """Convert JATS XML, TEI XML, or PDF into multimodal LLM extraction-ready content blocks."""
     root_node = parse_document(
@@ -965,7 +990,7 @@ def extraction_ready_blocks_from_xml(
     tables_as_images: bool = True,
     images_as_images: bool = True,
     include_table_text_when_image: bool = False,
-    include_front: bool = False,
+    include_front: bool = True,
 ) -> list[dict[str, Any]]:
     """Returns multimodal extraction-ready blocks from an XML string (JATS or TEI)."""
     return to_extraction_ready_blocks(
@@ -987,7 +1012,7 @@ def extraction_ready_blocks_from_pdf(
     grobid_url: str | None = None,
     backend: str = "grobid",
     include_table_text_when_image: bool = False,
-    include_front: bool = False,
+    include_front: bool = True,
 ) -> list[dict[str, Any]]:
     """Returns multimodal extraction-ready blocks from a PDF document (converted via TEI XML)."""
     return to_extraction_ready_blocks(
