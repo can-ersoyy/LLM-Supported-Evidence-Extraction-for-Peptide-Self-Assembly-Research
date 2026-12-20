@@ -255,16 +255,16 @@ made on `pm_test23` on 2026-12-14 (Gemini 3.5 Flash-Lite, fresh LLM calls, commi
 
 | Method (experiment) | n | Cond P / R / F1 | Asm R | $/paper |
 | :--- | :--- | :--- | :--- | :--- |
-| Single pass, text only (`pm23_text`) | 3 | 44.4 / 37.1 / 40.4 ± 2.3 | 45.6 | 0.011 |
-| Single pass, text + images (`pm23_visual`) | 3 | 46.8 / 37.1 / 41.4 ± 1.4 | 47.5 | 0.013 |
-| Agentic v0 (`pm23_agentic_v0`) | 3 | 35.8 / 33.0 / 34.3 ± 0.6 | 41.9 | 0.027 |
-| Agentic v1 (`pm23_agentic` = `gemini` preset) | 3 | 26.4 / 44.7 / 33.1 ± 2.9 | 60.8 | 0.037 |
+| Single pass, text only (`pm20_text`) | 3 | 44.4 / 37.1 / 40.4 ± 2.3 | 45.6 | 0.011 |
+| Single pass, text + images (`pm20_visual`) | 3 | 46.8 / 37.1 / 41.4 ± 1.4 | 47.5 | 0.013 |
+| Agentic v0 (`pm20_agentic_v0`) | 3 | 35.8 / 33.0 / 34.3 ± 0.6 | 41.9 | 0.027 |
+| Agentic v1 (`pm20_agentic_v1` = `gemini` preset) | 3 | 26.4 / 44.7 / 33.1 ± 2.9 | 60.8 | 0.037 |
 | PeptideMiner fine-tuned GPT-3.5 (published predictions) | – | 34.7 / 26.8 / 30.2 | 36.8 | – |
 
 - Agentic v1 has the highest recall (Asm R +13 over single pass) but the lowest precision, so a lower Cond F1 than
   single pass. Its repeats differ mostly through 28994295 (30 / 13 / 3 matched rows; 90 % of the variance).
   Gemini 3.5 Flash-Lite ignores the `temperature` setting (fixed sampling defaults), so repeats differ by design.
-- `pm23_agentic` has 2 more fresh repeats (1797251581, 1797252351; with them Cond F1 34.8 ± 4.7) and a cached
+- `pm20_agentic_v1` has 2 more fresh repeats (1797251581, 1797252351; with them Cond F1 34.8 ± 4.7) and a cached
   replay (1797246600, = `gemini@pm_test23`, the lucky 53.5 on all 23 papers); none of them are reported.
 - Scores on all 23 papers are no longer reported: the 3 dev10 papers were used for tuning.
 - Audits (2026-12-16): all 12 runs judged by gemma4:26b (`judges/gemma4_local.yaml`, 4076 verdicts, pinned in

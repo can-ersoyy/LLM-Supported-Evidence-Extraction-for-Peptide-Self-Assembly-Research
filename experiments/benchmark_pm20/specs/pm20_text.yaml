@@ -3,8 +3,8 @@
 # Not agentic: one LLM call per paper on the parsed text only (tables as GROBID text, no images;
 # extraction_method = text). The simplest baseline.
 #
-#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm23_text.yaml
-name: pm23_text
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm20_text.yaml
+name: pm20_text
 hypothesis: Paper comparison, single-pass text-only extraction on the PeptideMiner test set.
 corpus: pm_test23
 repeats: 3

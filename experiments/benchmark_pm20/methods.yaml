@@ -19,8 +19,8 @@ methods:
     method: Single pass, text only
     model: Gemini 3.5 Flash-Lite
     family: gemini
-    spec: specs/pm23_text.yaml
-    experiment: pm23_text
+    spec: specs/pm20_text.yaml
+    experiment: pm20_text
     git_sha: 8b19caf
     run_date: 2026-12-14
     run_ids: [1797251764, 1797252165, 1797252539]   # repeat 3 (1797252894) was stopped
@@ -29,8 +29,8 @@ methods:
     method: Single pass, text + images
     model: Gemini 3.5 Flash-Lite
     family: gemini
-    spec: specs/pm23_visual.yaml
-    experiment: pm23_visual
+    spec: specs/pm20_visual.yaml
+    experiment: pm20_visual
     git_sha: 8b19caf
     run_date: 2026-12-14
     run_ids: [1797253171, 1797253673, 1797254159]
@@ -39,8 +39,8 @@ methods:
     method: Agentic v0
     model: Gemini 3.5 Flash-Lite
     family: gemini
-    spec: specs/pm23_agentic_v0.yaml
-    experiment: pm23_agentic_v0
+    spec: specs/pm20_agentic_v0.yaml
+    experiment: pm20_agentic_v0
     git_sha: 8b19caf
     run_date: 2026-12-14
     run_ids: [1797254679, 1797255209, 1797255739]
@@ -52,8 +52,8 @@ methods:
     method: Agentic v1
     model: Gemini 3.5 Flash-Lite
     family: gemini
-    spec: specs/pm23_agentic.yaml
-    experiment: pm23_agentic
+    spec: specs/pm20_agentic_v1.yaml
+    experiment: pm20_agentic_v1
     git_sha: 8b19caf
     run_date: 2026-12-14
     # First 3 fresh repeats. Repeat 0 (1797246600) was a cache replay; repeats 4-5 (1797251581,

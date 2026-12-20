@@ -3,8 +3,8 @@
 # Agentic pipeline as first built (legacy_agentic_v0 settings), run with today's code:
 # tables as images, no figure agent, reviewer/refiner loop on, no figure derender, no table split.
 #
-#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm23_agentic_v0.yaml
-name: pm23_agentic_v0
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm20_agentic_v0.yaml
+name: pm20_agentic_v0
 base: gemini
 hypothesis: Paper comparison, first agentic version (tables only, reviewer on) on the PeptideMiner test set.
 corpus: pm_test23

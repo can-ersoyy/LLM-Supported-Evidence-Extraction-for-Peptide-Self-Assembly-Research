@@ -3,8 +3,8 @@
 # Not agentic: one LLM call per paper with the parsed text and the cropped table + figure images
 # interleaved where they appear (extraction_method = multimodal_blocks).
 #
-#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm23_visual.yaml
-name: pm23_visual
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm20_visual.yaml
+name: pm20_visual
 hypothesis: Paper comparison, single-pass extraction with table/figure images on the PeptideMiner test set.
 corpus: pm_test23
 repeats: 3

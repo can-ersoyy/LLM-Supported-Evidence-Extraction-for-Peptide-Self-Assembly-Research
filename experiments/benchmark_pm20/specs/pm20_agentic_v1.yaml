@@ -2,8 +2,8 @@
 # frozen: do not edit (runs are pinned in ../methods.yaml).
 # Agentic pipeline v1 (= the `gemini` preset at commit 8b19caf), everything on Gemini 3.5 Flash-Lite.
 #
-#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm23_agentic.yaml
-name: pm23_agentic
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm20_agentic_v1.yaml
+name: pm20_agentic_v1
 base: gemini
 hypothesis: Paper comparison, all-Gemini reference (latest agentic pipeline) on the PeptideMiner test set.
 corpus: pm_test23
