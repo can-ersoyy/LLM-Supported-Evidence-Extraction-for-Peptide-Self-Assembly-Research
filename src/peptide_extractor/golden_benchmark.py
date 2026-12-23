@@ -515,10 +515,36 @@ def _is_none_type(entry: PeptideEntry) -> bool:
     return normalize_phase(entry.type) == "none"
 
 
+def strict_identity_match(manual: PeptideEntry, llm: PeptideEntry) -> bool:
+    """Return True if two entries agree on identity fields beyond (pmid, sequence, is_none).
+
+    Checks normalized N/C termini, peptide/conjugate/mixture class, and linearity
+    whenever both entries provide a non-null value.
+    """
+    if _is_nonnull(manual.n_terminal) and _is_nonnull(llm.n_terminal):
+        if normalize_n_terminal(manual.n_terminal) != normalize_n_terminal(llm.n_terminal):
+            return False
+    if _is_nonnull(manual.c_terminal) and _is_nonnull(llm.c_terminal):
+        if normalize_c_terminal(manual.c_terminal) != normalize_c_terminal(llm.c_terminal):
+            return False
+    if _is_nonnull(manual.peptide_conjugate_mixture) and _is_nonnull(llm.peptide_conjugate_mixture):
+        if (
+            manual.peptide_conjugate_mixture.strip().lower()
+            != llm.peptide_conjugate_mixture.strip().lower()
+        ):
+            return False
+    if _is_nonnull(manual.linear_cyclic) and _is_nonnull(llm.linear_cyclic):
+        if manual.linear_cyclic.strip().lower() != llm.linear_cyclic.strip().lower():
+            return False
+    return True
+
+
 def _match_entries_for_sequence(
     manual_list: Sequence[PeptideEntry],
     llm_list: Sequence[PeptideEntry],
     min_similarity: float = 0.1,
+    *,
+    require_identity: bool = False,
 ) -> tuple[
     list[tuple[PeptideEntry, PeptideEntry]], list[PeptideEntry], list[PeptideEntry]
 ]:
@@ -526,12 +552,15 @@ def _match_entries_for_sequence(
 
     Entries with ``type == 'none'`` (non-assembling) are never paired with assembling entries,
     and candidate pairs with similarity below ``min_similarity`` are not matched.
+    When ``require_identity=True``, candidate pairs must also satisfy :func:`strict_identity_match`.
     """
     candidates: list[tuple[float, int, int]] = []
     for mi, m in enumerate(manual_list):
         m_none = _is_none_type(m)
         for li, l in enumerate(llm_list):
             if m_none != _is_none_type(l):
+                continue
+            if require_identity and not strict_identity_match(m, l):
                 continue
             sim = condition_similarity(m, l)
             if sim < min_similarity:
@@ -834,6 +863,7 @@ def match_golden_rows(
     apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
+    require_identity: bool = False,
 ) -> GoldenMatchResult:
     """Preprocess LLM entries and greedily pair them 1-to-1 with manual rows per (pmid, sequence).
 
@@ -867,7 +897,10 @@ def match_golden_rows(
     # Sorted for deterministic output ordering.
     for key in sorted(set(m_by_ps) | set(l_by_ps)):
         p, um, ul = _match_entries_for_sequence(
-            m_by_ps.get(key, []), l_by_ps.get(key, []), min_similarity=min_similarity
+            m_by_ps.get(key, []),
+            l_by_ps.get(key, []),
+            min_similarity=min_similarity,
+            require_identity=require_identity,
         )
         pairs.extend(p)
         unmatched_m.extend(um)
@@ -892,6 +925,7 @@ def compare_runs(
     apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
+    require_identity: bool = False,
 ) -> GoldenBenchmarkReport:
     """Compare LLM-extracted entries against golden-dataset manual entries."""
     match = match_golden_rows(
@@ -901,6 +935,7 @@ def compare_runs(
         apply_assumptions=apply_assumptions,
         synthetic_sampling=synthetic_sampling,
         synthetic_config=synthetic_config,
+        require_identity=require_identity,
     )
     llm_entries = match.llm_entries
     manual_pmids = {e.pmid for e in manual_entries}
@@ -1739,6 +1774,7 @@ class PeptideMinerNumericalStats:
     evaluated: int = 0
     raw_mae: Optional[float] = None
     normalized_mae: Optional[float] = None
+    clamped_normalized_mae: Optional[float] = None
     median_abs_error: Optional[float] = None
     max_abs_error: Optional[float] = None
     raw_errors: list[float] = field(default_factory=list)
@@ -1768,6 +1804,16 @@ class PeptideMinerBenchmarkReport:
     def average_categorical_normalized_accuracy(self) -> float:
         vals = [
             st.normalized_accuracy for st in self.categorical_stats.values() if st.total
+        ]
+        return sum(vals) / len(vals) if vals else 0.0
+
+    @property
+    def average_categorical_nonnull_accuracy(self) -> float:
+        """Mean normalized accuracy over fields where both manual and LLM are non-null."""
+        vals = [
+            st.nonnull_accuracy
+            for st in self.categorical_stats.values()
+            if st.both_nonnull
         ]
         return sum(vals) / len(vals) if vals else 0.0
 
@@ -1911,6 +1957,7 @@ def compare_runs_peptideminer(
                 evaluated=len(errs),
                 raw_mae=sum(errs) / len(errs),
                 normalized_mae=sum(nerrs) / len(nerrs),
+                clamped_normalized_mae=sum(min(1.0, e) for e in nerrs) / len(nerrs),
                 median_abs_error=median(errs),
                 max_abs_error=max(errs),
                 raw_errors=list(errs),
@@ -2612,6 +2659,7 @@ def compute_audit_adjusted_benchmark(
     apply_assumptions: bool = True,
     synthetic_sampling: bool = False,
     synthetic_config: Optional[SyntheticSamplingConfig] = None,
+    require_identity: bool = False,
 ) -> AuditAdjustedBenchmarkReport:
     """Compute raw vs audit-adjusted Golden & PeptideMiner benchmarks without mutating DB rows.
 
@@ -2649,6 +2697,7 @@ def compute_audit_adjusted_benchmark(
         apply_assumptions=apply_assumptions,
         synthetic_sampling=synthetic_sampling,
         synthetic_config=synthetic_config,
+        require_identity=require_identity,
     )
     raw_peptideminer = (
         compare_runs_peptideminer(
@@ -2670,6 +2719,7 @@ def compute_audit_adjusted_benchmark(
         apply_assumptions=apply_assumptions,
         synthetic_sampling=synthetic_sampling,
         synthetic_config=synthetic_config,
+        require_identity=require_identity,
     )
 
     adjusted_peptideminer: Optional[PeptideMinerBenchmarkReport] = None

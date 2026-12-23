@@ -28,6 +28,7 @@ from peptide_extractor.golden_benchmark import (
     compare_runs_per_pmid,
     compute_audit_adjusted_benchmark,
     condition_similarity,
+    extract_detection_tokens,
     match_golden_rows,
     restrict_manual_to_llm_pmids,
 )
@@ -44,12 +45,18 @@ HEADLINE_METRICS: tuple[tuple[str, str, bool], ...] = (
     ("none_recall", "None R", True),
     ("condition_precision", "Condition P", True),
     ("condition_f1", "Condition F1", True),
+    ("strict_condition_f1", "Strict Cond F1", True),
     ("pm_avg_norm_accuracy", "PM categorical acc", True),
+    ("pm_nonnull_avg_accuracy", "PM non-null acc", True),
     ("pm_mean_norm_mae", "PM mean norm MAE", False),
+    ("pm_clamped_mean_norm_mae", "PM clamped MAE", False),
+    ("pm_covered_ratio", "PM PMID coverage", True),
+    ("field_jaccard_detection_method", "Detection Jaccard", True),
     ("recall_from_prose", "Recall via prose", True),
     ("recall_from_table", "Recall via table", True),
     ("recall_from_figure", "Recall via figure", True),
     ("adj_condition_f1", "Audit-adj Condition F1", True),
+    ("adj_strict_condition_f1", "Adj Strict Cond F1", True),
 )
 
 
@@ -138,15 +145,42 @@ def _golden_metrics(rep: GoldenBenchmarkReport, prefix: str = "") -> dict[str, A
     }
 
 
+def _strict_golden_metrics(rep: GoldenBenchmarkReport, prefix: str = "") -> dict[str, Any]:
+    cond_recall = (
+        rep.matched_condition_pairs / rep.manual_rows_scored
+        if rep.manual_rows_scored
+        else 0.0
+    )
+    return {
+        f"{prefix}strict_matched_rows": rep.matched_condition_pairs,
+        f"{prefix}strict_condition_precision": rep.condition_precision,
+        f"{prefix}strict_condition_recall": cond_recall,
+        f"{prefix}strict_condition_f1": _f1(rep.condition_precision, cond_recall),
+    }
+
+
 def _pm_metrics(rep: Optional[PeptideMinerBenchmarkReport], prefix: str = "") -> dict[str, Any]:
     if rep is None:
         return {}
     maes = [
         st.normalized_mae for st in rep.numerical_stats.values() if st.normalized_mae is not None
     ]
+    clamped_maes = [
+        st.clamped_normalized_mae
+        for st in rep.numerical_stats.values()
+        if st.clamped_normalized_mae is not None
+    ]
     return {
         f"{prefix}pm_avg_norm_accuracy": rep.average_categorical_normalized_accuracy,
+        f"{prefix}pm_nonnull_avg_accuracy": rep.average_categorical_nonnull_accuracy,
         f"{prefix}pm_mean_norm_mae": statistics.fmean(maes) if maes else None,
+        f"{prefix}pm_clamped_mean_norm_mae": (
+            statistics.fmean(clamped_maes) if clamped_maes else None
+        ),
+        f"{prefix}pm_num_fields_evaluated": len(maes),
+        f"{prefix}pm_covered_ratio": (
+            rep.covered_pmids / rep.manual_pmids if rep.manual_pmids else 0.0
+        ),
     }
 
 
@@ -171,8 +205,15 @@ def score_entries(
         synthetic_sampling=settings.synthetic_sampling,
     )
     golden = compare_runs(manual, llm, min_similarity=settings.min_similarity, **kw)
+    strict_golden = compare_runs(
+        manual, llm, min_similarity=settings.min_similarity, require_identity=True, **kw
+    )
     pm = compare_runs_peptideminer(manual, llm, **kw) if llm else None
-    metrics: dict[str, Any] = {**_golden_metrics(golden), **_pm_metrics(pm)}
+    metrics: dict[str, Any] = {
+        **_golden_metrics(golden),
+        **_strict_golden_metrics(strict_golden),
+        **_pm_metrics(pm),
+    }
 
     # Row-level outcome + recall/precision by evidence source.
     match = match_golden_rows(manual, llm, min_similarity=settings.min_similarity, **kw)
@@ -204,8 +245,28 @@ def score_entries(
         adj = compute_audit_adjusted_benchmark(
             manual, llm, audits, min_similarity=settings.min_similarity, **kw
         )
+        adj_strict = compute_audit_adjusted_benchmark(
+            manual,
+            llm,
+            audits,
+            min_similarity=settings.min_similarity,
+            include_peptideminer_protocol=False,
+            require_identity=True,
+            **kw,
+        )
         metrics.update(_golden_metrics(adj.adjusted_golden, prefix="adj_"))
+        metrics.update(_strict_golden_metrics(adj_strict.adjusted_golden, prefix="adj_"))
         metrics.update(_pm_metrics(adj.adjusted_peptideminer, prefix="adj_"))
+
+    det_jaccards: list[float] = []
+    for m, l in match.pairs:
+        md = extract_detection_tokens(m.detection_method)
+        ld = extract_detection_tokens(l.detection_method)
+        if md and ld:
+            det_jaccards.append(len(md & ld) / len(md | ld))
+    metrics["field_jaccard_detection_method"] = (
+        statistics.fmean(det_jaccards) if det_jaccards else None
+    )
 
     per_pmid = [
         d.to_dict()

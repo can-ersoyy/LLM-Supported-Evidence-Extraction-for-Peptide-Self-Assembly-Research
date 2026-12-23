@@ -380,6 +380,33 @@ def test_diff_warns_on_scope_mismatch_and_uses_nonnull_repeat_count(session):
     assert "better" not in f1_line and "worse" not in f1_line
 
 
+def test_score_entries_companion_metrics_and_partial_pm_warning(session):
+    manual = [
+        _entry(id=1, pmid="1", sequence="FF", type="fiber", n_terminal="Fmoc", detection_method="TEM"),
+        _entry(id=2, pmid="2", sequence="GG", type="fiber", detection_method="TEM"),
+    ]
+    llm = [
+        _entry(
+            id=10, pmid="1", sequence="FF", type="fiber", n_terminal="Free",
+            peptide_concentration=1000.0, detection_method="TEM, SEM, AFM, CD",
+            extraction_mode=ExtractionMode.LLM,
+        ),
+    ]
+    score = score_entries(manual, llm, BenchmarkSettings(apply_assumptions=False))
+    m = score.metrics
+    assert m["condition_f1"] == pytest.approx(2 / 3)
+    assert m["strict_condition_f1"] == 0.0
+    assert m["pm_covered_ratio"] == pytest.approx(0.5)
+    assert m["pm_num_fields_evaluated"] == 0
+    assert m["field_norm_acc_detection_method"] == 1.0
+    assert m["field_jaccard_detection_method"] == pytest.approx(0.25)
+
+    _register(session, "partial_pm", 300, 0, {"condition_f1": 0.5, "pm_num_fields_evaluated": 2}, _rows({1}))
+    _register(session, "full_pm", 400, 0, {"condition_f1": 0.5, "pm_num_fields_evaluated": 4}, _rows({1}))
+    diff = format_diff(session, "partial_pm", "full_pm")
+    assert "evaluates only 2/4 PeptideMiner numeric fields" in diff
+
+
 def test_estimate_cost():
     usage = {"figure": {"calls": 2, "input_tokens": 1_000_000, "output_tokens": 500_000, "models": ["m"]}}
     assert runner_mod.estimate_cost(usage, {"m": {"input_per_mtok": 1.0, "output_per_mtok": 2.0}}) == 2.0

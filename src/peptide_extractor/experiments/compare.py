@@ -222,6 +222,9 @@ def format_diff(session: Session, sel_a: str, sel_b: str, *, show_rows: bool = F
                 out.append(f"WARNING: {grp.label} run {r.run_identifier} covers {cp}/{sp} scored PMIDs.\n")
             if isinstance(sp, int) and isinstance(asp, int) and asp < sp:
                 out.append(f"WARNING: {grp.label} run {r.run_identifier} has adj_scored_pmids={asp} < scored_pmids={sp}.\n")
+            pm_nf = m.get("pm_num_fields_evaluated")
+            if isinstance(pm_nf, int) and pm_nf < 4:
+                out.append(f"WARNING: {grp.label} run {r.run_identifier} evaluates only {pm_nf}/4 PeptideMiner numeric fields.\n")
 
     headers = ["metric", f"{a.label} (n={a.n})", f"{b.label} (n={b.n})", "Δ", ""]
     rows = []

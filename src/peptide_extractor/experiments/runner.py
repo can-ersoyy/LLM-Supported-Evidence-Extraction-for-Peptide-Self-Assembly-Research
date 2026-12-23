@@ -187,6 +187,7 @@ def export_results_csv(session: Session, path: Path = OUTPUT_ROOT / "results.csv
         row["scored_pmids"] = metrics.get("scored_pmids")
         row["covered_pmids"] = metrics.get("covered_pmids")
         row["adj_scored_pmids"] = metrics.get("adj_scored_pmids")
+        row["pm_num_fields_evaluated"] = metrics.get("pm_num_fields_evaluated")
         row["audit_run_identifier"] = metrics.get("audit_run_identifier")
         row["llm_calls"] = r.n_llm_calls
         row["cache_hits"] = r.n_cache_hits

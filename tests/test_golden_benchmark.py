@@ -788,3 +788,36 @@ def test_volume_ratio_separators_fractions_and_nonnull_tokens():
     assert report.field_stats["volume_ratio"].normalized_match == 3
     assert report.field_stats["solution"].both_nonnull == 2
     assert normalize_volume_ratio("100%") == "1"
+
+
+def test_strict_identity_match_blocks_terminal_and_conjugate_mismatches():
+    manual = [
+        _entry(pmid="A", sequence="FF", type="fiber", n_terminal="Fmoc", c_terminal="Free", peptide_conjugate_mixture="conjugate", ph=7.0),
+        _entry(pmid="A", sequence="KLVFF", type="fiber", n_terminal="Free", c_terminal="Amidation", linear_cyclic="linear", ph=7.0),
+    ]
+    llm = [
+        _entry(pmid="A", sequence="FF", type="fiber", n_terminal="Free", c_terminal="Free", peptide_conjugate_mixture="peptide", ph=7.0, extraction_mode=ExtractionMode.LLM),
+        _entry(pmid="A", sequence="KLVFF", type="fiber", n_terminal="NH2", c_terminal="NH2", linear_cyclic="linear", ph=7.0, extraction_mode=ExtractionMode.LLM),
+    ]
+    loose = compare_runs(manual, llm, apply_assumptions=False)
+    strict = compare_runs(manual, llm, apply_assumptions=False, require_identity=True)
+    assert loose.matched_condition_pairs == 2
+    assert strict.matched_condition_pairs == 1
+
+
+def test_peptideminer_nonnull_accuracy_and_clamped_mae():
+    manual = [
+        _entry(pmid="A", sequence="FF", type="fiber", ph=7.0, peptide_concentration=1.0, conjugate_partner=None),
+        _entry(pmid="A", sequence="GG", type="fiber", ph=7.0, peptide_concentration=1.0, conjugate_partner=None),
+    ]
+    llm = [
+        _entry(pmid="A", sequence="FF", type="fiber", ph=7.0, peptide_concentration=1000.0, conjugate_partner=None, extraction_mode=ExtractionMode.LLM),
+    ]
+    rep = compare_runs_peptideminer(manual, llm, apply_assumptions=False)
+    # conjugate_partner is both-null (included in normalized_accuracy, excluded from nonnull_accuracy)
+    assert rep.categorical_stats["conjugate_partner"].both_nonnull == 0
+    assert rep.average_categorical_nonnull_accuracy == pytest.approx(1.0)
+    # Unclamped concentration error exceeds 1.0; clamped error caps at 1.0.
+    conc = rep.numerical_stats["concentration"]
+    assert conc.normalized_mae > 1.0
+    assert conc.clamped_normalized_mae == pytest.approx(1.0)
