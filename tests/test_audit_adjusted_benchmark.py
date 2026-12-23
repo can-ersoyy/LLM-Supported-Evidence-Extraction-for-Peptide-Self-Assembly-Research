@@ -659,3 +659,90 @@ def test_pipeline_run_audit_adjusted_benchmark_and_agentic_extraction_method():
             gemma_kwargs = mock_ctrl_cls.call_args.kwargs
             assert gemma_kwargs["temperature"] == 1.0 and gemma_kwargs["reasoning"] is False
             assert gemma_kwargs["loop_guard"] is True
+
+
+def test_audit_exclude_from_fp_does_not_self_match_in_pm_and_filters_dropped_pmid():
+    manual = [
+        _entry(id=1, pmid="A", sequence="KLVFF", type="fiber", ph=7.0),
+        _entry(id=2, pmid="B", sequence="GGGG", type="fiber", ph=7.0),
+    ]
+    llm = [
+        _entry(id=10, pmid="A", sequence="KLVFF", type="fiber", ph=5.0, extraction_mode=ExtractionMode.LLM, run_identifier=1),
+        _entry(id=11, pmid="A", sequence="AAAA", type="hydrogel", ph=9.0, extraction_mode=ExtractionMode.LLM, run_identifier=1),
+        _entry(id=12, pmid="B", sequence="GGGG", type="fiber", ph=7.0, extraction_mode=ExtractionMode.LLM, run_identifier=1),
+        _entry(id=13, pmid="B", sequence="WWWW", type="fiber", ph=7.0, extraction_mode=ExtractionMode.LLM, run_identifier=1),
+    ]
+    audits = [
+        _audit(
+            pmid="A",
+            sequence="AAAA",
+            manual_entry_id=None,
+            llm_entry_id=11,
+            audit_type=AuditType.LLM_ONLY_ENTRY,
+            field_name="entry",
+            verdict=DisagreementVerdict.VALID_UNCURATED_IN_GOLDEN,
+            confidence=0.95,
+        ),
+        _audit(
+            pmid="B",
+            sequence="GGGG",
+            manual_entry_id=2,
+            llm_entry_id=None,
+            audit_type=AuditType.MANUAL_ONLY_ENTRY,
+            field_name="entry",
+            verdict=DisagreementVerdict.GOLDEN_WRONG_OR_UNSUPPORTED,
+            confidence=0.95,
+        ),
+    ]
+    rep = compute_audit_adjusted_benchmark(manual, llm, audits, apply_assumptions=False)
+    assert rep.adjusted_golden.manual_pmids == 1
+    assert rep.adjusted_golden.llm_rows_total == 1
+    assert rep.adjusted_golden.condition_precision == pytest.approx(1.0)
+    # Row 11 is excluded from adj_llm_for_pm rather than promoted as a self-match,
+    # leaving only row 10 on PMID A (|5.0 - 7.0| / (12.0 - 3.0) = 2/9).
+    assert rep.adjusted_peptideminer is not None
+    assert rep.adjusted_peptideminer.manual_rows_scored == 1
+    assert rep.adjusted_peptideminer.numerical_stats["ph"].evaluated == 1
+    assert rep.adjusted_peptideminer.numerical_stats["ph"].normalized_mae == pytest.approx(2.0 / 9.0)
+
+
+def test_audit_field_fix_uses_audit_value_when_raw_llm_is_none_and_skips_ambiguous():
+    manual = [
+        _entry(id=1, pmid="A", sequence="KLVFF", type="fiber", solution="PBS", ph=5.0),
+        _entry(id=2, pmid="A", sequence="FF", type="fiber", ph=7.0),
+        _entry(id=3, pmid="A", sequence="FF", type="hydrogel", ph=6.0),
+    ]
+    llm = [
+        _entry(id=10, pmid="A", sequence="KLVFF", type="fiber", solution="PBS", ph=None, extraction_mode=ExtractionMode.LLM, run_identifier=1),
+    ]
+    audits = [
+        _audit(
+            pmid="A",
+            sequence="KLVFF",
+            manual_entry_id=1,
+            llm_entry_id=10,
+            audit_type=AuditType.FIELD_MISMATCH,
+            field_name="ph",
+            manual_value="5.0",
+            llm_value="7.4",
+            verdict=DisagreementVerdict.LLM_CORRECT_GOLDEN_WRONG,
+            confidence=0.95,
+        ),
+        _audit(
+            pmid="A",
+            sequence="FF",
+            manual_entry_id=999,
+            llm_entry_id=None,
+            audit_type=AuditType.MANUAL_ONLY_ENTRY,
+            field_name="entry",
+            manual_value="unmatched summary",
+            verdict=DisagreementVerdict.GOLDEN_WRONG_OR_UNSUPPORTED,
+            confidence=0.95,
+        ),
+    ]
+    rep = compute_audit_adjusted_benchmark(manual, llm, audits, apply_assumptions=True)
+    # Field fix must preserve 7.4 from audit.llm_value instead of copying raw None.
+    assert rep.adjusted_golden.field_stats["ph"].normalized_match == 1
+    # Ambiguous FF exclusion (2 candidates, unmatched ID/value) must be skipped, not drop FF id=2.
+    assert rep.adjustment_summary.erroneous_manual_excluded == 0
+    assert rep.adjusted_golden.manual_rows_scored == 3

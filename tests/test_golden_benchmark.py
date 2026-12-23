@@ -740,3 +740,51 @@ def test_paper_without_llm_output_counts_as_missed():
     # Without an explicit test set the comparison is limited to papers the run covered.
     scoped = restrict_manual_to_llm_pmids(manual, llm)
     assert compare_runs(scoped, llm, apply_assumptions=False).manual_rows_scored == 1
+
+
+def test_condition_precision_ignores_unscored_pmid_llm_rows():
+    manual = [_entry(pmid="A", sequence="KLVFF", type="fiber", ph=7.0)]
+    llm = [
+        _entry(pmid="A", sequence="KLVFF", type="fiber", ph=7.0, extraction_mode=ExtractionMode.LLM),
+        _entry(pmid="B", sequence="GGGG", type="none", ph=7.0, extraction_mode=ExtractionMode.LLM),
+    ]
+    report = compare_runs(manual, llm, apply_assumptions=False)
+    assert report.manual_pmids == 1
+    assert report.llm_rows_total == 1
+    assert report.llm_none_rows == 0
+    assert report.condition_precision == 1.0
+
+
+def test_phase_normalization_used_in_matching():
+    manual = [
+        _entry(pmid="A", sequence="KLVFF", type="fiber", ph=7.0),
+        _entry(pmid="A", sequence="GGGG", type="none", ph=7.0),
+    ]
+    llm = [
+        _entry(pmid="A", sequence="KLVFF", type="nanofiber", ph=7.0, extraction_mode=ExtractionMode.LLM),
+        _entry(pmid="A", sequence="GGGG", type="no assembly", ph=7.0, extraction_mode=ExtractionMode.LLM),
+    ]
+    report = compare_runs(manual, llm, apply_assumptions=False)
+    assert report.matched_assembling_pairs == 1
+    assert report.matched_none_pairs == 1
+    assert report.condition_precision == 1.0
+
+    pm = compare_runs_peptideminer(manual, llm[:1], apply_assumptions=False)
+    assert pm.categorical_stats["phase"].normalized_accuracy == 1.0
+
+
+def test_volume_ratio_separators_fractions_and_nonnull_tokens():
+    manual = [
+        _entry(pmid="A", sequence="KLVFF", type="fiber", volume_ratio="10/90", solution="PBS"),
+        _entry(pmid="A", sequence="AAAA", type="fiber", volume_ratio="50/50", solution="H2O"),
+        _entry(pmid="A", sequence="GGGG", type="fiber", volume_ratio="100%", solution="np"),
+    ]
+    llm = [
+        _entry(pmid="A", sequence="KLVFF", type="fiber", volume_ratio="10:90", solution="PBS", extraction_mode=ExtractionMode.LLM),
+        _entry(pmid="A", sequence="AAAA", type="fiber", volume_ratio="1/1", solution="H2O", extraction_mode=ExtractionMode.LLM),
+        _entry(pmid="A", sequence="GGGG", type="fiber", volume_ratio="1", solution="N/A", extraction_mode=ExtractionMode.LLM),
+    ]
+    report = compare_runs(manual, llm, apply_assumptions=False)
+    assert report.field_stats["volume_ratio"].normalized_match == 3
+    assert report.field_stats["solution"].both_nonnull == 2
+    assert normalize_volume_ratio("100%") == "1"

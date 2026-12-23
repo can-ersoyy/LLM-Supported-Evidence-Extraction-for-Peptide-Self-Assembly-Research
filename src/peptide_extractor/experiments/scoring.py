@@ -77,11 +77,11 @@ def classify_source(evidence_span: Optional[str]) -> str:
         if not tag:
             continue
         t = str(tag).lower()
-        if re.search(r"fig", t):
+        if re.search(r"(?<![a-z])fig(?:ure|\.)?(?![a-z])", t):
             return "figure"
-        if "table" in t:
+        if re.search(r"(?<![a-z])table(?![a-z])", t):
             return "table"
-        if re.search(r"(sec|p)-\d", t):
+        if re.search(r"(?<![a-z])(?:sec|p|s)-\d|\b(?:abstract|title)\b", t):
             return "prose"
     return "unknown"
 

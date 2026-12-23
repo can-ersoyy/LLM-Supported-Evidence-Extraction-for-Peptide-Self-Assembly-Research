@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -25,6 +26,8 @@ from peptide_extractor.db import (
     PeptideEntry,
     get_session_context,
 )
+
+logger = logging.getLogger(__name__)
 
 DEV_BENCHMARK_PMIDS: tuple[str, ...] = (
     "20460796",
@@ -321,9 +324,28 @@ def normalize_volume_ratio(value: Optional[str]) -> Optional[str]:
     cleaned = re.sub(r"\s+", "", value.strip())
     if not cleaned:
         return None
-    if cleaned in {"100", "100/0", "100:0", "1/0"}:
+    if cleaned in {"100", "100%", "100/0", "100:0", "1/0", "1:0"}:
         return "1"
     return cleaned
+
+
+def _volume_ratios_match(manual_vr: Optional[str], llm_vr: Optional[str]) -> bool:
+    """Compare volume ratios, treating '/' and ':' equally, reversed 2-part ratios, and equal fractions."""
+    mvr = normalize_volume_ratio(manual_vr)
+    lvr = normalize_volume_ratio(llm_vr)
+    if mvr is None or lvr is None:
+        return False
+    if mvr == lvr:
+        return True
+    m_sep = mvr.replace(":", "/")
+    l_sep = lvr.replace(":", "/")
+    if m_sep == l_sep:
+        return True
+    if "/" in m_sep and len(m_sep.split("/")) == 2 and "/".join(reversed(m_sep.split("/"))) == l_sep:
+        return True
+    mf = parse_volume_ratio_float(mvr)
+    lf = parse_volume_ratio_float(lvr)
+    return mf is not None and lf is not None and abs(mf - lf) <= 1e-6
 
 
 def extract_solvent_tokens(
@@ -374,7 +396,7 @@ def condition_similarity(manual: PeptideEntry, llm: PeptideEntry) -> float:
             score += w
 
     if manual.type is not None and llm.type is not None:
-        _add(manual.type.strip().lower() == llm.type.strip().lower(), 2.0)
+        _add(normalize_phase(manual.type) == normalize_phase(llm.type), 2.0)
 
     m_sol_only = extract_solvent_tokens(manual.solution)
     l_sol_only = extract_solvent_tokens(llm.solution)
@@ -389,14 +411,8 @@ def condition_similarity(manual: PeptideEntry, llm: PeptideEntry) -> float:
         weight += 2.0
         score += 2.0 * max(jaccards)
 
-    m_vr = normalize_volume_ratio(manual.volume_ratio)
-    l_vr = normalize_volume_ratio(llm.volume_ratio)
-    if m_vr and l_vr:
-        _add(
-            m_vr == l_vr
-            or ("/" in m_vr and "/".join(reversed(m_vr.split("/"))) == l_vr),
-            1.5,
-        )
+    if normalize_volume_ratio(manual.volume_ratio) and normalize_volume_ratio(llm.volume_ratio):
+        _add(_volume_ratios_match(manual.volume_ratio, llm.volume_ratio), 1.5)
 
     if manual.ph is not None and llm.ph is not None:
         _add(abs(manual.ph - llm.ph) <= 0.25, 1.5)
@@ -496,7 +512,7 @@ class GoldenBenchmarkReport:
 
 def _is_none_type(entry: PeptideEntry) -> bool:
     """Return True if an entry represents a non-assembling ('none') condition."""
-    return (entry.type or "").strip().lower() == "none"
+    return normalize_phase(entry.type) == "none"
 
 
 def _match_entries_for_sequence(
@@ -554,11 +570,7 @@ def _values_match_normalized(
     if field_name == "conjugate_partner":
         return exact, normalize_conjugate_partner(mv) == normalize_conjugate_partner(lv)
     if field_name == "volume_ratio":
-        mvr, lvr = normalize_volume_ratio(mv), normalize_volume_ratio(lv)
-        if mvr is None or lvr is None:
-            return exact, False
-        flipped = "/" in mvr and "/".join(reversed(mvr.split("/"))) == lvr
-        return exact, (mvr == lvr or flipped)
+        return exact, _volume_ratios_match(mv, lv)
     if field_name == "solution":
         if exact:
             return True, True
@@ -896,16 +908,13 @@ def compare_runs(
     covered_pmids = match.covered_pmids
 
     manual_covered = match.manual_covered
-    manual_none_covered = sum(
-        1 for e in manual_covered if (e.type or "").lower() == "none"
-    )
+    manual_none_covered = sum(1 for e in manual_covered if _is_none_type(e))
     manual_assembling_covered = len(manual_covered) - manual_none_covered
-    llm_none_rows = sum(1 for e in llm_entries if (e.type or "").lower() == "none")
+    scored_llm = [e for e in llm_entries if e.pmid in match.scored_pmids]
+    llm_none_rows = sum(1 for e in scored_llm if _is_none_type(e))
 
     m_seqs = {(e.pmid, e.sequence.upper()) for e in manual_covered}
-    l_seqs = {
-        (e.pmid, e.sequence.upper()) for e in llm_entries if e.pmid in match.scored_pmids
-    }
+    l_seqs = {(e.pmid, e.sequence.upper()) for e in scored_llm}
     seq_overlap = len(m_seqs & l_seqs)
 
     matched_pairs = match.pairs
@@ -935,8 +944,8 @@ def compare_runs(
             st = field_stats[f]
             mv = getattr(m, f)
             lv = getattr(l, f)
-            m_ok = mv is not None and str(mv).strip() != ""
-            l_ok = lv is not None and str(lv).strip() != ""
+            m_ok = _is_nonnull(mv)
+            l_ok = _is_nonnull(lv)
             if m_ok:
                 st.manual_nonnull += 1
             if l_ok:
@@ -955,7 +964,7 @@ def compare_runs(
         (2 * seq_rec * seq_prec / (seq_rec + seq_prec)) if (seq_rec + seq_prec) else 0.0
     )
 
-    matched_none = sum(1 for m, _ in matched_pairs if (m.type or "").lower() == "none")
+    matched_none = sum(1 for m, _ in matched_pairs if _is_none_type(m))
     matched_assembling = len(matched_pairs) - matched_none
 
     return GoldenBenchmarkReport(
@@ -966,7 +975,7 @@ def compare_runs(
         manual_rows_scored=len(manual_covered),
         manual_assembling_rows_scored=manual_assembling_covered,
         manual_none_rows_scored=manual_none_covered,
-        llm_rows_total=len(llm_entries),
+        llm_rows_total=len(scored_llm),
         llm_none_rows=llm_none_rows,
         manual_unique_sequences=len(m_seqs),
         llm_unique_sequences=len(l_seqs),
@@ -986,7 +995,7 @@ def compare_runs(
             matched_none / manual_none_covered if manual_none_covered else 0.0
         ),
         condition_precision=(
-            len(matched_pairs) / len(llm_entries) if llm_entries else 0.0
+            len(matched_pairs) / len(scored_llm) if scored_llm else 0.0
         ),
         unmatched_manual_rows=unmatched_m_count,
         unmatched_llm_rows=unmatched_l_count,
@@ -1467,6 +1476,9 @@ def diagnose_run_per_pmid(
                     min_confidence=min_confidence,
                     prefer_human_verdict=prefer_human_verdict,
                     uncurated_llm_handling=uncurated_llm_handling,
+                    apply_assumptions=apply_assumptions,
+                    synthetic_sampling=synthetic_sampling,
+                    synthetic_config=synthetic_config,
                 )
 
         diags = compare_runs_per_pmid(
@@ -1633,7 +1645,7 @@ def _peptideminer_alignment_score(
     if include_seq_phase:
         if manual.sequence.strip().upper() == llm.sequence.strip().upper():
             score += 2.0
-        if (manual.type or "").strip().lower() == (llm.type or "").strip().lower():
+        if normalize_phase(manual.type) == normalize_phase(llm.type):
             score += 2.0
 
     for _, attr in PEPTIDEMINER_CATEGORICAL_FIELDS:
@@ -1667,13 +1679,13 @@ def _find_best_peptideminer_match(
     3. If no direct match exists, pick the closest manual entry across all entities.
     """
     pred_seq = pred.sequence.strip().upper()
-    pred_phase = (pred.type or "").strip().lower()
+    pred_phase = normalize_phase(pred.type)
 
     direct = [
         m
         for m in manual_candidates
         if m.sequence.strip().upper() == pred_seq
-        and (m.type or "").strip().lower() == pred_phase
+        and normalize_phase(m.type) == pred_phase
     ]
     if len(direct) == 1:
         return direct[0]
@@ -2345,6 +2357,9 @@ def apply_audit_adjustments_to_entries(
     prefer_human_verdict: bool = True,
     uncurated_llm_handling: Literal["exclude_from_fp", "promote_to_ground_truth"] = "exclude_from_fp",
     min_similarity: float = 0.1,
+    apply_assumptions: bool = True,
+    synthetic_sampling: bool = False,
+    synthetic_config: Optional[SyntheticSamplingConfig] = None,
 ) -> tuple[
     list[PeptideEntry],
     list[PeptideEntry],
@@ -2354,7 +2369,9 @@ def apply_audit_adjustments_to_entries(
 ]:
     """Apply verified audit verdicts to in-memory entry clones without mutating DB rows.
 
-    Returns ``(adj_manual_for_golden, adj_llm_for_golden, adj_manual_for_pm, adj_llm_all, summary)``.
+    Returns ``(adj_manual_for_golden, adj_llm_for_golden, adj_manual_for_pm, adj_llm_for_pm, summary)``.
+    In ``exclude_from_fp`` mode, unmatched valid uncurated LLM rows are excluded from both
+    ``adj_llm_for_golden`` and ``adj_llm_for_pm`` rather than promoted as self-matching ground truth.
     """
     if uncurated_llm_handling not in {"exclude_from_fp", "promote_to_ground_truth"}:
         raise ValueError(
@@ -2397,7 +2414,17 @@ def apply_audit_adjustments_to_entries(
             for c in candidates:
                 if _format_audit_entry_summary(c) == audit.manual_value:
                     return c
-        return candidates[0]
+        if len(candidates) == 1:
+            return candidates[0]
+        logger.warning(
+            "Ambiguous audit manual entry lookup for pmid=%s seq=%s field=%s (%d candidates, manual_entry_id=%s); skipping.",
+            audit.pmid,
+            audit.sequence,
+            audit.field_name,
+            len(candidates),
+            audit.manual_entry_id,
+        )
+        return None
 
     def _find_llm_entry(audit: GoldenDisagreementAudit) -> Optional[PeptideEntry]:
         if audit.llm_entry_id is not None and audit.llm_entry_id in llm_by_id:
@@ -2419,7 +2446,17 @@ def apply_audit_adjustments_to_entries(
             for c in candidates:
                 if _format_audit_entry_summary(c) == audit.llm_value:
                     return c
-        return candidates[0]
+        if len(candidates) == 1:
+            return candidates[0]
+        logger.warning(
+            "Ambiguous audit LLM entry lookup for pmid=%s seq=%s field=%s (%d candidates, llm_entry_id=%s); skipping.",
+            audit.pmid,
+            audit.sequence,
+            audit.field_name,
+            len(candidates),
+            audit.llm_entry_id,
+        )
+        return None
 
     applied_field_keys: set[tuple[int, str]] = set()
     excluded_manual_obj_ids: set[int] = set()
@@ -2447,10 +2484,18 @@ def apply_audit_adjustments_to_entries(
             if dedup_key in applied_field_keys:
                 continue
             l_entry = _find_llm_entry(audit)
-            if l_entry is not None and hasattr(l_entry, audit.field_name):
+            if (
+                l_entry is not None
+                and hasattr(l_entry, audit.field_name)
+                and getattr(l_entry, audit.field_name) is not None
+            ):
+                new_val = getattr(l_entry, audit.field_name)
+            elif audit.llm_value is not None:
+                new_val = _parse_audit_field_value(audit.field_name, audit.llm_value)
+            elif l_entry is not None and hasattr(l_entry, audit.field_name):
                 new_val = getattr(l_entry, audit.field_name)
             else:
-                new_val = _parse_audit_field_value(audit.field_name, audit.llm_value)
+                continue
             setattr(m_entry, audit.field_name, new_val)
             applied_field_keys.add(dedup_key)
             if verdict == DisagreementVerdict.LLM_CORRECT_GOLDEN_WRONG:
@@ -2477,15 +2522,27 @@ def apply_audit_adjustments_to_entries(
 
     adj_manual = [e for e in adj_manual_all if id(e) not in excluded_manual_obj_ids]
 
-    # Match after field fixes & manual exclusions so newly-matched LLM entries are never dropped
-    # Same scope as match_golden_rows: every PMID that still has manual rows is scored.
+    # Match using the same preprocessing as compare_runs so newly-matched LLM entries are never dropped
+    # and entries that only match after default assumptions stay paired.
+    if synthetic_sampling:
+        processed_llm = expand_entries_peptideminer_synthetic(
+            adj_llm_all, config=synthetic_config
+        )
+    elif apply_assumptions:
+        processed_llm = apply_default_assumptions(adj_llm_all)
+    else:
+        processed_llm = list(adj_llm_all)
+    orig_id_by_processed = {
+        id(processed_llm[i]): id(adj_llm_all[i]) for i in range(len(adj_llm_all))
+    }
+
     covered_pmids = {e.pmid for e in adj_manual}
     m_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
     for e in adj_manual:
         if e.pmid in covered_pmids:
             m_by_ps[(e.pmid, e.sequence.upper())].append(e)
     l_by_ps: dict[tuple[str, str], list[PeptideEntry]] = defaultdict(list)
-    for e in adj_llm_all:
+    for e in processed_llm:
         if e.pmid in covered_pmids:
             l_by_ps[(e.pmid, e.sequence.upper())].append(e)
 
@@ -2497,8 +2554,9 @@ def apply_audit_adjustments_to_entries(
             min_similarity=min_similarity,
         )
         for l_entry in ul:
-            if id(l_entry) in valid_uncurated_llm_obj_ids:
-                unmatched_valid_uncurated_obj_ids.add(id(l_entry))
+            orig_id = orig_id_by_processed.get(id(l_entry))
+            if orig_id is not None and orig_id in valid_uncurated_llm_obj_ids:
+                unmatched_valid_uncurated_obj_ids.add(orig_id)
 
     # Also handle valid uncurated entries on PMIDs that became uncovered (e.g. all manual excluded)
     for l_entry in adj_llm_all:
@@ -2523,11 +2581,8 @@ def apply_audit_adjustments_to_entries(
             unmatched_valid_uncurated_obj_ids
         )
         adj_manual_for_golden = adj_manual
-        adj_manual_for_pm = adj_manual + [
-            _promote_llm_to_manual(e)
-            for e in adj_llm_all
-            if id(e) in unmatched_valid_uncurated_obj_ids
-        ]
+        adj_manual_for_pm = adj_manual
+        adj_llm_for_pm = adj_llm
     else:
         adj_llm = adj_llm_all
         promoted_entries = [
@@ -2538,8 +2593,9 @@ def apply_audit_adjustments_to_entries(
         summary.valid_uncurated_llm_promoted = len(promoted_entries)
         adj_manual_for_golden = adj_manual + promoted_entries
         adj_manual_for_pm = adj_manual_for_golden
+        adj_llm_for_pm = adj_llm_all
 
-    return adj_manual_for_golden, adj_llm, adj_manual_for_pm, adj_llm_all, summary
+    return adj_manual_for_golden, adj_llm, adj_manual_for_pm, adj_llm_for_pm, summary
 
 
 def compute_audit_adjusted_benchmark(
@@ -2571,7 +2627,7 @@ def compute_audit_adjusted_benchmark(
       uncurated unmatched LLM predictions from the false-positive pool (``"exclude_from_fp"``)
       or promotes them into the adjusted manual ground truth (``"promote_to_ground_truth"``).
     """
-    adj_manual_for_golden, adj_llm, adj_manual_for_pm, adj_llm_all, summary = (
+    adj_manual_for_golden, adj_llm, adj_manual_for_pm, adj_llm_for_pm, summary = (
         apply_audit_adjustments_to_entries(
             manual_entries,
             llm_entries,
@@ -2580,6 +2636,9 @@ def compute_audit_adjusted_benchmark(
             prefer_human_verdict=prefer_human_verdict,
             uncurated_llm_handling=uncurated_llm_handling,
             min_similarity=min_similarity,
+            apply_assumptions=apply_assumptions,
+            synthetic_sampling=synthetic_sampling,
+            synthetic_config=synthetic_config,
         )
     )
 
@@ -2617,7 +2676,7 @@ def compute_audit_adjusted_benchmark(
     if include_peptideminer_protocol:
         adjusted_peptideminer = compare_runs_peptideminer(
             adj_manual_for_pm,
-            adj_llm_all,
+            adj_llm_for_pm,
             numerical_bounds=numerical_bounds,
             apply_assumptions=apply_assumptions,
             synthetic_sampling=synthetic_sampling,

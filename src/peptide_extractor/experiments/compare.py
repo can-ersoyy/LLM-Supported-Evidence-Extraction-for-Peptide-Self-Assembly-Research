@@ -140,7 +140,7 @@ def format_leaderboard(
                 name + legacy + dirty,
                 str(g.n),
                 ",".join(sorted({r.corpus or "?" for r in rs})),
-                *[_fmt_stat(g.stat(k), g.n) for k in _LIST_METRICS],
+                *[_fmt_stat(g.stat(k), len(g.metric_values(k))) for k in _LIST_METRICS],
                 "-" if cpp is None else f"{cpp:.4f}",
                 str(g.runs[0].run_identifier),
             ]
@@ -204,11 +204,30 @@ def format_diff(session: Session, sel_a: str, sel_b: str, *, show_rows: bool = F
     bench_b = {json.dumps(json.loads(r.spec_json or "{}").get("benchmark"), sort_keys=True) for r in b.runs}
     if bench_a != bench_b:
         out.append("WARNING: benchmark settings differ between the two sides.\n")
+    for key, label in (
+        ("scored_pmids", "scored_pmids"),
+        ("covered_pmids", "covered_pmids"),
+        ("adj_scored_pmids", "adj_scored_pmids"),
+        ("audit_run_identifier", "audit_run_identifier"),
+    ):
+        va = sorted({json.loads(r.metrics_json or "{}").get(key) for r in a.runs if json.loads(r.metrics_json or "{}").get(key) is not None})
+        vb = sorted({json.loads(r.metrics_json or "{}").get(key) for r in b.runs if json.loads(r.metrics_json or "{}").get(key) is not None})
+        if va and vb and va != vb:
+            out.append(f"WARNING: {label} differs ({va} vs {vb}).\n")
+    for grp in (a, b):
+        for r in grp.runs:
+            m = json.loads(r.metrics_json or "{}")
+            sp, cp, asp = m.get("scored_pmids"), m.get("covered_pmids"), m.get("adj_scored_pmids")
+            if isinstance(sp, int) and isinstance(cp, int) and cp < sp:
+                out.append(f"WARNING: {grp.label} run {r.run_identifier} covers {cp}/{sp} scored PMIDs.\n")
+            if isinstance(sp, int) and isinstance(asp, int) and asp < sp:
+                out.append(f"WARNING: {grp.label} run {r.run_identifier} has adj_scored_pmids={asp} < scored_pmids={sp}.\n")
 
     headers = ["metric", f"{a.label} (n={a.n})", f"{b.label} (n={b.n})", "Δ", ""]
     rows = []
     for key, label, higher_better in HEADLINE_METRICS:
         sa, sb = a.stat(key), b.stat(key)
+        na, nb = len(a.metric_values(key)), len(b.metric_values(key))
         if sa is None and sb is None:
             continue
         as_pct = "mae" not in key
@@ -217,12 +236,12 @@ def format_diff(session: Session, sel_a: str, sel_b: str, *, show_rows: bool = F
             d = sb[0] - sa[0]
             delta = f"{d * 100:+.1f}" if as_pct else f"{d:+.3f}"
             spread = max(sa[2] - sa[1], sb[2] - sb[1])
-            if (a.n > 1 or b.n > 1) and abs(d) > 1e-9:
+            if (na > 1 or nb > 1) and abs(d) > 1e-9:
                 if abs(d) <= spread:
                     note = "~noise"
-                else:
+                elif na > 1 and nb > 1:
                     note = "better" if (d > 0) == higher_better else "worse"
-        rows.append([label, _fmt_stat(sa, a.n, as_pct), _fmt_stat(sb, b.n, as_pct), delta, note])
+        rows.append([label, _fmt_stat(sa, na, as_pct), _fmt_stat(sb, nb, as_pct), delta, note])
 
     cpa, cpb = a.cost_per_paper(), b.cost_per_paper()
     tpa, tpb = a.tokens_per_paper(), b.tokens_per_paper()

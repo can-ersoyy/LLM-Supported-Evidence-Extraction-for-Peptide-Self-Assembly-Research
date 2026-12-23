@@ -256,6 +256,9 @@ def test_classify_source():
     assert classify_source(json.dumps({"type": "[fig-2]", "sequence": "[table-0]"})) == "figure"
     assert classify_source(json.dumps({"sequence": "[table-0]"})) == "table"
     assert classify_source(json.dumps({"ph": "[sec-1/p-0/s-2]"})) == "prose"
+    assert classify_source(json.dumps({"type": "stable hydrogel at pH 7"})) == "unknown"
+    assert classify_source(json.dumps({"type": "configured at RT"})) == "unknown"
+    assert classify_source(json.dumps({"type": "abstract"})) == "prose"
     assert classify_source(None) == "unknown"
 
 
@@ -353,7 +356,28 @@ def test_leaderboard_and_diff(session):
     assert "Golden rows lost   (0)" in diff
 
     csv_path = runner_mod.export_results_csv(session, runner_mod.OUTPUT_ROOT / "results.csv")
-    assert len(csv_path.read_text().strip().splitlines()) == 5
+    csv_lines = csv_path.read_text().strip().splitlines()
+    assert len(csv_lines) == 5
+    assert "scored_pmids" in csv_lines[0] and "adj_scored_pmids" in csv_lines[0]
+
+
+def test_diff_warns_on_scope_mismatch_and_uses_nonnull_repeat_count(session):
+    _register(session, "tight", 100, 0, {"condition_f1": 0.50, "adj_condition_f1": 0.60, "scored_pmids": 10, "covered_pmids": 10, "adj_scored_pmids": 10}, _rows({1}))
+    _register(session, "tight", 101, 1, {"condition_f1": 0.51, "scored_pmids": 10, "covered_pmids": 10}, _rows({1}))
+    _register(session, "single", 200, 0, {"condition_f1": 0.55, "adj_condition_f1": 0.70, "scored_pmids": 10, "covered_pmids": 9, "adj_scored_pmids": 8}, _rows({1, 2}))
+
+    board = format_leaderboard(session)
+    # Only 1 of 2 repeats of "tight" has adj_condition_f1, so no fake (60.0–60.0) range.
+    assert "60.0–60.0" not in board
+
+    diff = format_diff(session, "tight", "single")
+    assert "WARNING: covered_pmids differs" in diff
+    assert "WARNING: adj_scored_pmids differs" in diff
+    assert "covers 9/10 scored PMIDs" in diff
+    assert "adj_scored_pmids=8 < scored_pmids=10" in diff
+    # Comparing n=2 vs n=1 should not claim "better" beyond noise.
+    f1_line = next(ln for ln in diff.splitlines() if ln.startswith("Condition F1"))
+    assert "better" not in f1_line and "worse" not in f1_line
 
 
 def test_estimate_cost():
