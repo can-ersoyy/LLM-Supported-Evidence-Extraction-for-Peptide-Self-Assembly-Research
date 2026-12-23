@@ -25,3 +25,17 @@ audits:
   - {run_id: 1797246696, audit_run_id: 1797419117, judge: gemma4_local, method: agentic_v1, date: 2026-12-16}
   - {run_id: 1797247407, audit_run_id: 1797419777, judge: gemma4_local, method: agentic_v1, date: 2026-12-16}
   - {run_id: 1797250896, audit_run_id: 1797420214, judge: gemma4_local, method: agentic_v1, date: 2026-12-16}
+  # gemma4_local, 2026-12-22 (--corpus pm_test20 --max-unmatched 0; server: localhost:11435).
+  - {run_id: 1797765793, audit_run_id: 1797929367, judge: gemma4_local, method: agentic_v3, date: 2026-12-22}
+  - {run_id: 1797766305, audit_run_id: 1797931266, judge: gemma4_local, method: agentic_v3, date: 2026-12-22}
+  - {run_id: 1797766825, audit_run_id: 1797932622, judge: gemma4_local, method: agentic_v3, date: 2026-12-22}
+  - {run_id: 1797929528, audit_run_id: 1797933789, judge: gemma4_local, method: agentic_v3_hybrid, date: 2026-12-22}
+  - {run_id: 1797931478, audit_run_id: 1797935171, judge: gemma4_local, method: agentic_v3_hybrid, date: 2026-12-22}
+  - {run_id: 1797933333, audit_run_id: 1797935983, judge: gemma4_local, method: agentic_v3_hybrid, date: 2026-12-22}
+  # gemma4_local, 2026-12-23 (--corpus pm_test20 --max-unmatched 0; server: localhost:11435).
+  - {run_id: 1798015276, audit_run_id: 1798023082, judge: gemma4_local, method: agentic_v3_luna, date: 2026-12-23}
+  - {run_id: 1798017200, audit_run_id: 1798023501, judge: gemma4_local, method: agentic_v3_luna, date: 2026-12-23}
+  - {run_id: 1798019179, audit_run_id: 1798023914, judge: gemma4_local, method: agentic_v3_luna, date: 2026-12-23}
+  - {run_id: 1798016248, audit_run_id: 1798024305, judge: gemma4_local, method: agentic_v3_hybrid_gemma, date: 2026-12-23}
+  - {run_id: 1798018622, audit_run_id: 1798024806, judge: gemma4_local, method: agentic_v3_hybrid_gemma, date: 2026-12-23}
+  - {run_id: 1798020937, audit_run_id: 1798025242, judge: gemma4_local, method: agentic_v3_hybrid_gemma, date: 2026-12-23}

@@ -1,0 +1,34 @@
+# pm_test20 benchmark (experiments/benchmark_pm20/).
+# Agentic pipeline v3 (hybrid GPT + Gemma model assignment):
+#   - Scout + Prose + Figures on OpenAI gpt-6-luna
+#   - Tables on Ollama gemma4:26b (localhost:11435), gpt-6-luna loop-guard fallback
+#
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm20_agentic_v3_hybrid_gemma.yaml --cache refresh
+name: pm20_agentic_v3_hybrid_gemma
+base: openai
+hypothesis: >
+  Replace Gemini 3.5 Flash-Lite (tables) in agentic_v3_hybrid with local gemma4:26b
+  (Ollama @ localhost:11435, gpt-6-luna fallback on loops). Compare 3 fresh repeats on
+  pm_test20 against all-gpt-6-luna (pm20_agentic_v3_luna) and gpt-6-luna + Flash-Lite.
+corpus: pm_test20
+repeats: 3
+extraction:
+  provider: openai
+  model_name: gpt-6-luna
+  table_provider: ollama
+  table_model_name: gemma4:26b
+  agentic_config:
+    table_provider: ollama
+    table_model_name: gemma4:26b
+    table_base_url: http://localhost:11435
+    figure_provider: openai
+    figure_model_name: gpt-6-luna
+    fallback_provider: openai
+    fallback_model_name: gpt-6-luna
+    ollama_think: false
+    ollama_temperature: 1.0
+    ollama_top_k: 64
+    ollama_top_p: 0.95
+    ollama_num_ctx: 32768
+    ollama_num_predict: 16000
+    max_parallel_visual_calls: 2

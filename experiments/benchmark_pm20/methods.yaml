@@ -63,3 +63,59 @@ methods:
       = `gemini` preset: figure images to a figure agent with figure derendering, reviewer/refiner
       off, big tables re-read in 2 row blocks (table_split). Ablation chain: experiments/history/gemini/.
     dev10: "Cond F1 54.6 ± 2.5 (preset gemini, 3 repeats, 15.12: runs 1797338743 / 1797339135 / 1797339616)"
+
+  - id: agentic_v3
+    method: Agentic v3
+    model: Gemini 3.5 Flash-Lite
+    family: gemini
+    spec: specs/pm20_agentic_v3.yaml
+    experiment: pm20_agentic_v3
+    git_sha: 29c10c4
+    run_date: 2026-12-20
+    run_ids: [1797765793, 1797766305, 1797766825]
+    changes: >-
+      Batch 1 zero-token fixes (agentic_v2: skip pure schemes, uppercase multi-panel regex, wider table
+      footnotes, JATS front & floats-group XML) + Batch 2 context-passing (doc-wide float cross-refs,
+      EntityRegistry + context passed to FigureExtractorAgent.derender()).
+    dev10: "Cond F1 65.0 ± 3.0 (agentic_v3, 3 repeats, 20.12: runs 1797763309 / 1797763647 / 1797764005)"
+
+  - id: agentic_v3_hybrid
+    method: Agentic v3 (hybrid)
+    model: gpt-6-luna + Flash-Lite (tables)
+    family: hybrid
+    spec: specs/pm20_agentic_v3_hybrid.yaml
+    experiment: pm20_agentic_v3_hybrid
+    git_sha: 5413dd9
+    run_date: 2026-12-22
+    run_ids: [1797929528, 1797931478, 1797933333]
+    changes: >-
+      Exact same agentic_v3 pipeline with hybrid model routing: scout, prose, and figures on OpenAI
+      gpt-6-luna; tables on Google gemini-3.5-flash-lite.
+    dev10: "Cond F1 72.8 ± 1.6 (agentic_v3_hybrid, 3 repeats, 20.12: runs 1797769330 / 1797769705 / 1797771514)"
+
+  - id: agentic_v3_luna
+    method: Agentic v3 (luna)
+    model: gpt-6-luna
+    family: hybrid
+    spec: specs/pm20_agentic_v3_luna.yaml
+    experiment: pm20_agentic_v3_luna
+    git_sha: 5413dd9
+    run_date: 2026-12-23
+    run_ids: [1798015276, 1798017200, 1798019179]
+    changes: >-
+      Exact same agentic_v3 pipeline with every agent role on OpenAI gpt-6-luna.
+    dev10: "Cond F1 60.6 ± 12.3 (agentic_v3_luna, 3 repeats, 20.12: runs 1797764763 / 1797766147 / 1797767537)"
+
+  - id: agentic_v3_hybrid_gemma
+    method: Agentic v3 (GPT + Gemma)
+    model: gpt-6-luna + gemma4:26b (tables)
+    family: hybrid
+    spec: specs/pm20_agentic_v3_hybrid_gemma.yaml
+    experiment: pm20_agentic_v3_hybrid_gemma
+    git_sha: 5413dd9
+    run_date: 2026-12-23
+    run_ids: [1798016248, 1798018622, 1798020937]
+    changes: >-
+      Exact same agentic_v3 hybrid pipeline with tables moved from Gemini 3.5 Flash-Lite to local
+      gemma4:26b (Ollama @ localhost:11435, gpt-6-luna loop-guard fallback); scout, prose, and
+      figures on OpenAI gpt-6-luna.

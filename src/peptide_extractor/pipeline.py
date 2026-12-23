@@ -948,6 +948,16 @@ def run_peptide_extraction(
                 if agentic:
                     extraction_method = ExtractionMethod.AGENTIC
 
+                valid_entries = [
+                    entry for entry in entries if entry.sequence and entry.sequence.strip()
+                ]
+                dropped_empty = len(entries) - len(valid_entries)
+                if dropped_empty:
+                    logger.warning(
+                        f"Dropping {dropped_empty} entr{'y' if dropped_empty == 1 else 'ies'} "
+                        f"with empty sequence for paper {paper.id} (PMID {paper.pmid})."
+                    )
+
                 db_entries = [
                     peptide_llm_entry_to_peptide_entry(
                         entry,
@@ -957,7 +967,7 @@ def run_peptide_extraction(
                         run_identifier=run_identifier,
                         extraction_method=extraction_method,
                     )
-                    for entry in entries
+                    for entry in valid_entries
                 ]
                 if save:
                     session.add_all(db_entries)

@@ -1,0 +1,11 @@
+# pm_test20 benchmark (experiments/benchmark_pm20/).
+# Agentic pipeline v3, every agent role on OpenAI gpt-6-luna.
+#
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm20_agentic_v3_luna.yaml --cache refresh
+name: pm20_agentic_v3_luna
+base: openai
+hypothesis: >
+  Evaluate agentic_v3_luna (dev10 Cond F1 60.6 ± 12.3, $0.030/paper) on held-out
+  pm_test20 across 3 fresh repeats against existing pm20_* methods and PeptideMiner.
+corpus: pm_test20
+repeats: 3

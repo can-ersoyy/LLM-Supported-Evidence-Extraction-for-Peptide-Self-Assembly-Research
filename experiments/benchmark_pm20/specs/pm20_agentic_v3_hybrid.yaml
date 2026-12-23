@@ -1,0 +1,21 @@
+# pm_test20 benchmark (experiments/benchmark_pm20/).
+# Agentic pipeline v3 (hybrid model assignment):
+#   - Scout + Prose + Figures on OpenAI gpt-6-luna
+#   - Tables on Google gemini-3.5-flash-lite
+#
+#   Run:  uv run python -m peptide_extractor.cli experiment run experiments/benchmark_pm20/specs/pm20_agentic_v3_hybrid.yaml --cache refresh
+name: pm20_agentic_v3_hybrid
+base: openai
+hypothesis: >
+  Evaluate agentic_v3_hybrid (dev10 Cond F1 72.8 ± 1.6, $0.038/paper) on held-out
+  pm_test20 across 3 fresh repeats against existing pm20_* methods and PeptideMiner.
+corpus: pm_test20
+repeats: 3
+extraction:
+  provider: openai
+  model_name: gpt-6-luna
+  table_provider: google
+  table_model_name: gemini-3.5-flash-lite
+  agentic_config:
+    figure_provider: openai
+    figure_model_name: gpt-6-luna

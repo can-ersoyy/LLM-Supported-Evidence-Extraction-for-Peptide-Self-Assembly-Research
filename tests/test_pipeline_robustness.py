@@ -383,3 +383,42 @@ def test_unreachable_ollama_falls_back_to_other_model():
     with patch.object(ctrl, "_guarded_ollama_call", side_effect=ValueError("bad")):
         with pytest.raises(ValueError):
             ctrl._invoke([])
+
+
+def test_run_peptide_extraction_drops_empty_sequence_entries(session):
+    from peptide_extractor.db.peptide_entry import PeptideEntry, PeptideLLMEntry
+    from peptide_extractor.pipeline import run_peptide_extraction
+
+    paper = _paper("P", doi="10.1/seq", pmid="99999999", status=PaperStatus.USABLE)
+    session.add(paper)
+    session.commit()
+    session.add(PaperContent(paper_id=paper.id, format="xml", blob_url="xml/p.xml.gz"))
+    session.commit()
+
+    fake_result = PeptideExtractionResult(
+        entries=[
+            PeptideLLMEntry(sequence="FF", type=PeptideAssemblyType.TUBE),
+            PeptideLLMEntry(sequence="", type=PeptideAssemblyType.NONE),
+            PeptideLLMEntry(sequence="   ", type=PeptideAssemblyType.FIBER),
+            PeptideLLMEntry(sequence="KLVFF", type=PeptideAssemblyType.FIBER),
+        ]
+    )
+
+    with (
+        patch.object(PaperContent, "get_content", return_value="<article/>"),
+        patch("peptide_extractor.pipeline.extraction_ready_string_from_xml", return_value="FF KLVFF"),
+        patch("peptide_extractor.pipeline.run_extraction", return_value=fake_result),
+    ):
+        failed_ids, run_id = run_peptide_extraction(
+            session=session,
+            id=paper.id,
+            provider="openai",
+            model_name="gpt-6-luna",
+            save=True,
+            delay_seconds=0,
+            log_to_file=False,
+        )
+
+    assert failed_ids == []
+    saved = session.exec(select(PeptideEntry).where(PeptideEntry.run_identifier == run_id)).all()
+    assert [e.sequence for e in saved] == ["FF", "KLVFF"]
