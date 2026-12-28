@@ -1,0 +1,10 @@
+# Paired dev10 A/B test: MinerU 4.5.6 (--tier basic, cached in data/cache/mineru/) vs GROBID.
+name: dev10_v3_hybrid_gemma_mineru
+base: dev10_v3_hybrid_gemma_grobid
+hypothesis: >
+  Replacing GROBID with MinerU 4.5.6 (10/10 tables vs 7/10, 0 dup/junk crops, multi-panel merge)
+  improves recall and precision on dev10 with agentic_v3_hybrid_gemma, especially on 29303206 and 18052148.
+corpus: dev10
+repeats: 1
+extraction:
+  pdf_backend: mineru

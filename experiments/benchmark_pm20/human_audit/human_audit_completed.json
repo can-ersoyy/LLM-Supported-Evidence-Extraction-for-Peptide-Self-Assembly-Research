@@ -1,0 +1,902 @@
+[
+  {
+    "sample_id": "H001",
+    "pmid": "30267640",
+    "sequence": "FFD",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H002",
+    "pmid": "20356006",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": "well vesicle is not mentioned but temp, ph, ratio etc seems to be correct"
+  },
+  {
+    "sample_id": "H003",
+    "pmid": "19705843",
+    "sequence": "FG",
+    "audit_type": "field_mismatch",
+    "field_name": "ph",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "both appear (though manual is not exactly mentioned but rather given from inside an interval of values). llm directly appears but also as a different result"
+  },
+  {
+    "sample_id": "H004",
+    "pmid": "28518205",
+    "sequence": "FVD",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "both appear, llm is a little off with the numerical value"
+  },
+  {
+    "sample_id": "H005",
+    "pmid": "19705843",
+    "sequence": "A",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H006",
+    "pmid": "24837840",
+    "sequence": "WW",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H007",
+    "pmid": "24895323",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H008",
+    "pmid": "30104564",
+    "sequence": "WW",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_conjugate_mixture",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "needs expert"
+  },
+  {
+    "sample_id": "H009",
+    "pmid": "22955637",
+    "sequence": "LFF",
+    "audit_type": "field_mismatch",
+    "field_name": "type",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": "both appear"
+  },
+  {
+    "sample_id": "H010",
+    "pmid": "19705843",
+    "sequence": "FG",
+    "audit_type": "field_mismatch",
+    "field_name": "volume_ratio",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H011",
+    "pmid": "21995651",
+    "sequence": "FG",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "needs expert"
+  },
+  {
+    "sample_id": "H012",
+    "pmid": "22129632",
+    "sequence": "FF",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "both are correct"
+  },
+  {
+    "sample_id": "H013",
+    "pmid": "22005767",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H014",
+    "pmid": "19705843",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H015",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H016",
+    "pmid": "28518205",
+    "sequence": "FLD",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H017",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H018",
+    "pmid": "22955637",
+    "sequence": "LFF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H019",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H020",
+    "pmid": "16430299",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H021",
+    "pmid": "30452865",
+    "sequence": "FWD",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "both wrong"
+  },
+  {
+    "sample_id": "H022",
+    "pmid": "30104564",
+    "sequence": "HH",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H023",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H024",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "field_mismatch",
+    "field_name": "detection_method",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "detection method not mentioned in the evidence for either"
+  },
+  {
+    "sample_id": "H025",
+    "pmid": "20695592",
+    "sequence": "AV",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": "no mention of AV"
+  },
+  {
+    "sample_id": "H026",
+    "pmid": "30452865",
+    "sequence": "FWS",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H027",
+    "pmid": "18035858",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "not enough info (nothing more than the sequence mentioned in the given evidence)"
+  },
+  {
+    "sample_id": "H028",
+    "pmid": "21995651",
+    "sequence": "FG",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "needs expert"
+  },
+  {
+    "sample_id": "H029",
+    "pmid": "23871602",
+    "sequence": "FYK",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H030",
+    "pmid": "21995651",
+    "sequence": "FG",
+    "audit_type": "field_mismatch",
+    "field_name": "type",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "type not mentioned in the excerpt"
+  },
+  {
+    "sample_id": "H031",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H032",
+    "pmid": "24700146",
+    "sequence": "FFV",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H033",
+    "pmid": "20695592",
+    "sequence": "AV",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": "not sure but seems like PVA exists and not AV"
+  },
+  {
+    "sample_id": "H034",
+    "pmid": "30267640",
+    "sequence": "FFD",
+    "audit_type": "field_mismatch",
+    "field_name": "solution",
+    "human_verdict": "golden_correct_llm_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H035",
+    "pmid": "22159641",
+    "sequence": "FFV",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "well somewhat mentioned but not exactly"
+  },
+  {
+    "sample_id": "H036",
+    "pmid": "22005767",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H037",
+    "pmid": "30452865",
+    "sequence": "FFR",
+    "audit_type": "field_mismatch",
+    "field_name": "solution",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "too much content"
+  },
+  {
+    "sample_id": "H038",
+    "pmid": "22159641",
+    "sequence": "VFF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H039",
+    "pmid": "16430299",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": "no mention of FF in the excerpt"
+  },
+  {
+    "sample_id": "H040",
+    "pmid": "21995651",
+    "sequence": "FG",
+    "audit_type": "field_mismatch",
+    "field_name": "ph",
+    "human_verdict": "golden_correct_llm_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H041",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H042",
+    "pmid": "19705843",
+    "sequence": "FG",
+    "audit_type": "field_mismatch",
+    "field_name": "ph",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "both are wrong?"
+  },
+  {
+    "sample_id": "H043",
+    "pmid": "23871602",
+    "sequence": "FYK",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H044",
+    "pmid": "20695592",
+    "sequence": "AA",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_conjugate_mixture",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "expert needed"
+  },
+  {
+    "sample_id": "H045",
+    "pmid": "19705843",
+    "sequence": "FF",
+    "audit_type": "field_mismatch",
+    "field_name": "ph",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "both got pH wrong"
+  },
+  {
+    "sample_id": "H046",
+    "pmid": "18035858",
+    "sequence": "FF",
+    "audit_type": "field_mismatch",
+    "field_name": "solution",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H047",
+    "pmid": "30267640",
+    "sequence": "FFD",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_conjugate_mixture",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "expert needed"
+  },
+  {
+    "sample_id": "H048",
+    "pmid": "22129632",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H049",
+    "pmid": "28518205",
+    "sequence": "FGD",
+    "audit_type": "field_mismatch",
+    "field_name": "n_terminal",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H050",
+    "pmid": "21833387",
+    "sequence": "LG",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H051",
+    "pmid": "30267640",
+    "sequence": "FFD",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "golden_correct_llm_wrong",
+    "human_notes": "golden seems to be closer"
+  },
+  {
+    "sample_id": "H052",
+    "pmid": "20695592",
+    "sequence": "AV",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "expert needed"
+  },
+  {
+    "sample_id": "H053",
+    "pmid": "16430299",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "not clear"
+  },
+  {
+    "sample_id": "H054",
+    "pmid": "19705843",
+    "sequence": "FG",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H055",
+    "pmid": "19705843",
+    "sequence": "FG",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H056",
+    "pmid": "19705843",
+    "sequence": "FF+F",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": "the seq is invalid"
+  },
+  {
+    "sample_id": "H057",
+    "pmid": "22159641",
+    "sequence": "FFV",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": "FFV not given"
+  },
+  {
+    "sample_id": "H058",
+    "pmid": "22005767",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H059",
+    "pmid": "30104564",
+    "sequence": "WW",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "some fields are not mentioned in the given excerpt"
+  },
+  {
+    "sample_id": "H060",
+    "pmid": "19705843",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H061",
+    "pmid": "30104564",
+    "sequence": "YY",
+    "audit_type": "field_mismatch",
+    "field_name": "type",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H062",
+    "pmid": "19705843",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H063",
+    "pmid": "20695592",
+    "sequence": "AA",
+    "audit_type": "field_mismatch",
+    "field_name": "ph",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "both seem to have wrong pH according to the figure"
+  },
+  {
+    "sample_id": "H064",
+    "pmid": "21833387",
+    "sequence": "VG",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H065",
+    "pmid": "22005767",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": "no mention"
+  },
+  {
+    "sample_id": "H066",
+    "pmid": "22159641",
+    "sequence": "VFF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H067",
+    "pmid": "19705843",
+    "sequence": "A",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H068",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H069",
+    "pmid": "21995651",
+    "sequence": "GG",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H070",
+    "pmid": "22955637",
+    "sequence": "LFF",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H071",
+    "pmid": "19705843",
+    "sequence": "FG",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H072",
+    "pmid": "28518205",
+    "sequence": "FGD",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H073",
+    "pmid": "23871602",
+    "sequence": "YYK",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": "wrong type according to figure"
+  },
+  {
+    "sample_id": "H074",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H075",
+    "pmid": "22005767",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": "no mention"
+  },
+  {
+    "sample_id": "H076",
+    "pmid": "22955637",
+    "sequence": "LFF",
+    "audit_type": "field_mismatch",
+    "field_name": "solution",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H077",
+    "pmid": "21995651",
+    "sequence": "GF",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H078",
+    "pmid": "16430299",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H079",
+    "pmid": "19705843",
+    "sequence": "FF",
+    "audit_type": "field_mismatch",
+    "field_name": "ph",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "both wrong"
+  },
+  {
+    "sample_id": "H080",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H081",
+    "pmid": "19705843",
+    "sequence": "RGD",
+    "audit_type": "field_mismatch",
+    "field_name": "ph",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "both wrong since pH = 5.5 in the evidence"
+  },
+  {
+    "sample_id": "H082",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H083",
+    "pmid": "19705843",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H084",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H085",
+    "pmid": "16430299",
+    "sequence": "FF",
+    "audit_type": "field_mismatch",
+    "field_name": "ph",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H086",
+    "pmid": "16430299",
+    "sequence": "FF",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H087",
+    "pmid": "22005767",
+    "sequence": "FA",
+    "audit_type": "manual_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "truncated"
+  },
+  {
+    "sample_id": "H088",
+    "pmid": "28518205",
+    "sequence": "FAD",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H089",
+    "pmid": "22159641",
+    "sequence": "FFV",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H090",
+    "pmid": "30452865",
+    "sequence": "FFS",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H091",
+    "pmid": "30267640",
+    "sequence": "NONE",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "hallucinated_or_out_of_scope",
+    "human_notes": "invalid sequence"
+  },
+  {
+    "sample_id": "H092",
+    "pmid": "24700146",
+    "sequence": "FFV",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H093",
+    "pmid": "23871602",
+    "sequence": "YFK",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "valid_uncurated_in_golden",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H094",
+    "pmid": "28994295",
+    "sequence": "FF",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "no enough data"
+  },
+  {
+    "sample_id": "H095",
+    "pmid": "28518205",
+    "sequence": "FAD",
+    "audit_type": "field_mismatch",
+    "field_name": "incubation_period",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H096",
+    "pmid": "28518205",
+    "sequence": "FGD",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  },
+  {
+    "sample_id": "H097",
+    "pmid": "16430299",
+    "sequence": "AA",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "expert needed"
+  },
+  {
+    "sample_id": "H098",
+    "pmid": "19705843",
+    "sequence": "FRGD",
+    "audit_type": "llm_only_entry",
+    "field_name": "entry",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "expert needed"
+  },
+  {
+    "sample_id": "H099",
+    "pmid": "19705843",
+    "sequence": "FG",
+    "audit_type": "field_mismatch",
+    "field_name": "type",
+    "human_verdict": "ambiguous_needs_human",
+    "human_notes": "both can be correct"
+  },
+  {
+    "sample_id": "H100",
+    "pmid": "16430299",
+    "sequence": "FF",
+    "audit_type": "field_mismatch",
+    "field_name": "peptide_concentration",
+    "human_verdict": "llm_correct_golden_wrong",
+    "human_notes": ""
+  }
+]

@@ -1,0 +1,11 @@
+# pm_test20 MinerU A/B comparison against pm20_agentic_v3_hybrid_gemma (GROBID, 3 repeats: 1798016248/1798018622/1798020937).
+name: pm20_agentic_v3_hybrid_gemma_mineru
+base: pm20_agentic_v3_hybrid_gemma
+hypothesis: >
+  Replace GROBID with MinerU 4.5.6 (--tier basic, multi-panel merge + nearby-caption fallback,
+  cached in data/cache/mineru/) on pm_test20 with agentic_v3_hybrid_gemma (3 repeats), comparing
+  against the existing GROBID pm20_agentic_v3_hybrid_gemma runs.
+corpus: pm_test20
+repeats: 3
+extraction:
+  pdf_backend: mineru

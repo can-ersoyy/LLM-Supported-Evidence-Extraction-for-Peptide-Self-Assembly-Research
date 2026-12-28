@@ -774,6 +774,7 @@ def run_peptide_extraction(
     max_retries: int = 0,
     retry_delay: float = 2.0,
     skip_extracted: bool = False,
+    pdf_backend: str = "grobid",
     **kwargs,
 ) -> tuple[List[int], int]:
     """Run peptide extraction on the papers selected by ``kwargs`` (PaperMetadata filters,
@@ -884,11 +885,15 @@ def run_peptide_extraction(
                         else ExtractionMethod.MULTIMODAL_BLOCKS
                     )
                     if paper_content.format == "pdf":
+                        backend_kwargs = (
+                            {"backend": pdf_backend} if pdf_backend != "grobid" else {}
+                        )
                         extraction_payload = extraction_ready_blocks_from_pdf(
                             paper_fulltext,
                             layout=table_image_layout,
                             tables_as_images=tables_as_images,
                             images_as_images=images_as_images,
+                            **backend_kwargs,
                         )
                     elif paper_content.format == "xml":
                         extraction_payload = extraction_ready_blocks_from_xml(
@@ -921,9 +926,13 @@ def run_peptide_extraction(
                     ).entries
                 else:
                     extraction_method = ExtractionMethod.TEXT
+                    backend_kwargs = (
+                        {"backend": pdf_backend} if pdf_backend != "grobid" else {}
+                    )
                     if paper_content.format == "pdf":
                         extraction_ready_string = extraction_ready_string_from_pdf(
-                            paper_fulltext
+                            paper_fulltext,
+                            **backend_kwargs,
                         )
                     elif paper_content.format == "xml":
                         extraction_ready_string = extraction_ready_string_from_xml(
@@ -931,7 +940,8 @@ def run_peptide_extraction(
                         )
                     else:
                         extraction_ready_string = to_extraction_ready_string(
-                            paper_fulltext
+                            paper_fulltext,
+                            **backend_kwargs,
                         )
                     logger.info(f"Extraction Ready String: {len(extraction_ready_string)} characters")
                     logger.debug(f"Extraction Ready String: {extraction_ready_string}")

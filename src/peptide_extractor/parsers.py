@@ -891,24 +891,38 @@ def parse_document(
                 resolved_format = "xml"
 
     if resolved_format == "pdf":
-        grobid_kwargs: dict[str, Any] = {}
-        if crop_pdf_tables or crop_pdf_images:
-            grobid_kwargs["tei_coordinates"] = ["figure"]
-        tei_xml = pdf_to_tei_xml(
-            content,
-            grobid_url=grobid_url,
-            backend=backend,
-            **grobid_kwargs,
-        )
-        root_node = parse_xml(tei_xml, include_front=include_front)
-        if crop_pdf_tables:
-            from peptide_extractor.table_renderer import crop_tables_from_pdf
+        if backend == "mineru":
+            from peptide_extractor.mineru_parser import (
+                load_or_fetch_mineru_json,
+                mineru_middle_json_to_tree,
+            )
 
-            crop_tables_from_pdf(root_node, content)
-        if crop_pdf_images:
-            from peptide_extractor.table_renderer import crop_figures_from_pdf
+            middle_json = load_or_fetch_mineru_json(content)
+            root_node = mineru_middle_json_to_tree(
+                middle_json,
+                pdf_content=content,
+                crop_pdf_tables=crop_pdf_tables,
+                crop_pdf_images=crop_pdf_images,
+            )
+        else:
+            grobid_kwargs: dict[str, Any] = {}
+            if crop_pdf_tables or crop_pdf_images:
+                grobid_kwargs["tei_coordinates"] = ["figure"]
+            tei_xml = pdf_to_tei_xml(
+                content,
+                grobid_url=grobid_url,
+                backend=backend,
+                **grobid_kwargs,
+            )
+            root_node = parse_xml(tei_xml, include_front=include_front)
+            if crop_pdf_tables:
+                from peptide_extractor.table_renderer import crop_tables_from_pdf
 
-            crop_figures_from_pdf(root_node, content)
+                crop_tables_from_pdf(root_node, content)
+            if crop_pdf_images:
+                from peptide_extractor.table_renderer import crop_figures_from_pdf
+
+                crop_figures_from_pdf(root_node, content)
     else:
         if raw_text is None:
             raw_text = _read_text_content(content)

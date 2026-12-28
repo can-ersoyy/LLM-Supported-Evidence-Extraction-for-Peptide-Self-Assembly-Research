@@ -1,0 +1,10 @@
+# Paired dev10 baseline for GROBID vs MinerU A/B test (same models & code as pm20_agentic_v3_hybrid_gemma).
+name: dev10_v3_hybrid_gemma_grobid
+base: pm20_agentic_v3_hybrid_gemma
+hypothesis: >
+  GROBID baseline on dev10 with agentic_v3_hybrid_gemma (gpt-6-luna + gemma4:26b tables)
+  for a direct paired comparison against pdf_backend: mineru.
+corpus: dev10
+repeats: 1
+extraction:
+  pdf_backend: grobid

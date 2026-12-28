@@ -432,6 +432,10 @@ def audit_run(
             raise KeyError(f"No ExtractionRun {run_identifier}.")
         pmids = audit_pmids(json.loads(run.pmids_json or "null"), pmids)
         settings = _settings_for(run)
+        pdf_backend = (
+            (json.loads(run.spec_json or "{}").get("extraction") or {}).get("pdf_backend")
+            or "grobid"
+        )
 
     cache = LLMCache(cache_path)
     runtime = ExperimentRuntime(cache=cache, usage=UsageTracker())
@@ -446,6 +450,7 @@ def audit_run(
                 model_name=model_name,
                 max_unmatched_per_pmid=max_unmatched_per_pmid,
                 judge=judge,
+                pdf_backend=pdf_backend,
                 min_similarity=settings.min_similarity,
                 synthetic_sampling=settings.synthetic_sampling,
             )
