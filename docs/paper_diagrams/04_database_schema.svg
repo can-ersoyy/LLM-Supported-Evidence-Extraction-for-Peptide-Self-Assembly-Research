@@ -1,0 +1,309 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 760" width="1160" height="760">
+  <defs>
+    <style>
+      .sans { font-family: "Noto Sans", "Liberation Sans", "Nimbus Sans", "Helvetica Neue", Arial, sans-serif; }
+      .title { font-size: 18px; font-weight: 700; fill: #1F242D; letter-spacing: -0.2px; }
+      .tbl-name { font-size: 12.5px; font-weight: 700; fill: #FFFFFF; }
+      .tbl-sub { font-size: 9.5px; fill: #E8EEF5; }
+      .col-name { font-size: 10.5px; fill: #1F242D; }
+      .col-pk { font-size: 10.5px; font-weight: 700; fill: #1F242D; }
+      .col-type { font-size: 10px; fill: #5A6270; font-family: "Liberation Mono", "DejaVu Sans Mono", monospace; }
+      .badge { font-size: 8.5px; font-weight: 700; fill: #FFFFFF; }
+      .rel-label { font-size: 9.5px; font-style: italic; fill: #4A5160; }
+      .legend-text { font-size: 10px; fill: #4A5160; }
+    </style>
+
+    <marker id="arr-rel" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#4A5568"/>
+    </marker>
+    <marker id="arr-rel-lav" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5B4B96"/>
+    </marker>
+    <marker id="arr-rel-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#B87328"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="1160" height="760" rx="12" fill="#FAF8F5"/>
+
+  <!-- Main Title -->
+  <text x="580" y="34" text-anchor="middle" class="sans title">Unified Curation Database Schema (SQLModel / SQLite)</text>
+
+  <!-- ==================== ROW 1: DISCOVERY & PAPER CORE ==================== -->
+
+  <!-- 1. RawProviderRecord -->
+  <g id="tbl-raw">
+    <rect x="30" y="56" width="236" height="148" rx="9" fill="#FFFFFF" stroke="#4A77A8" stroke-width="1.4"/>
+    <path d="M 30 65 Q 30 56 39 56 L 257 56 Q 266 56 266 65 L 266 86 L 30 86 Z" fill="#3B6998"/>
+    <text x="42" y="75" fill="#FFFFFF" class="sans tbl-name">RawProviderRecord</text>
+    <rect x="40" y="96" width="20" height="14" rx="3" fill="#3B6998"/>
+    <text x="50" y="106" text-anchor="middle" fill="#FFFFFF" class="sans badge">PK</text>
+    <text x="66" y="107" class="sans col-pk">id</text>
+    <text x="256" y="107" text-anchor="end" class="col-type">int</text>
+    <line x1="40" y1="115" x2="256" y2="115" stroke="#E5E9F0" stroke-width="1"/>
+    <text x="42" y="130" class="sans col-name">provider</text>
+    <text x="256" y="130" text-anchor="end" class="col-type">str</text>
+    <text x="42" y="148" class="sans col-name">search_query</text>
+    <text x="256" y="148" text-anchor="end" class="col-type">str</text>
+    <text x="42" y="166" class="sans col-name">raw_payload</text>
+    <text x="256" y="166" text-anchor="end" class="col-type">JSON</text>
+    <text x="42" y="184" class="sans col-name">run_identifier</text>
+    <text x="256" y="184" text-anchor="end" class="col-type">int?</text>
+  </g>
+
+  <!-- 2. PaperMetadata (Central Hub) -->
+  <g id="tbl-paper">
+    <rect x="310" y="56" width="268" height="222" rx="9" fill="#FFFFFF" stroke="#3B6998" stroke-width="1.8"/>
+    <path d="M 310 65 Q 310 56 319 56 L 569 56 Q 578 56 578 65 L 578 86 L 310 86 Z" fill="#3B6998"/>
+    <text x="322" y="75" fill="#FFFFFF" class="sans tbl-name">PaperMetadata</text>
+    <rect x="320" y="96" width="20" height="14" rx="3" fill="#3B6998"/>
+    <text x="330" y="106" text-anchor="middle" fill="#FFFFFF" class="sans badge">PK</text>
+    <text x="346" y="107" class="sans col-pk">id</text>
+    <text x="568" y="107" text-anchor="end" class="col-type">int</text>
+    <line x1="320" y1="115" x2="568" y2="115" stroke="#E5E9F0" stroke-width="1"/>
+    <text x="322" y="130" class="sans col-name">doi / pmid / pmcid</text>
+    <text x="568" y="130" text-anchor="end" class="col-type">str? (idx)</text>
+    <text x="322" y="148" class="sans col-name">title, abstract</text>
+    <text x="568" y="148" text-anchor="end" class="col-type">str?</text>
+    <text x="322" y="166" class="sans col-name">status</text>
+    <text x="568" y="166" text-anchor="end" class="col-type">PaperStatus</text>
+    <text x="322" y="184" class="sans col-name">dataset_subset</text>
+    <text x="568" y="184" text-anchor="end" class="col-type">DatasetSubset</text>
+    <text x="322" y="202" class="sans col-name">source_databases</text>
+    <text x="568" y="202" text-anchor="end" class="col-type">str?</text>
+    <text x="322" y="220" class="sans col-name">provider, search_query</text>
+    <text x="568" y="220" text-anchor="end" class="col-type">str?</text>
+    <text x="322" y="238" class="sans col-name">run_identifier</text>
+    <text x="568" y="238" text-anchor="end" class="col-type">int?</text>
+    <text x="322" y="256" class="sans col-name">created_at, updated_at</text>
+    <text x="568" y="256" text-anchor="end" class="col-type">datetime</text>
+  </g>
+
+  <!-- 3. PaperRelevance -->
+  <g id="tbl-relevance">
+    <rect x="626" y="56" width="242" height="170" rx="9" fill="#FFFFFF" stroke="#3D8B74" stroke-width="1.4"/>
+    <path d="M 626 65 Q 626 56 635 56 L 859 56 Q 868 56 868 65 L 868 86 L 626 86 Z" fill="#2E7D67"/>
+    <text x="638" y="75" fill="#FFFFFF" class="sans tbl-name">PaperRelevance</text>
+    <rect x="636" y="96" width="20" height="14" rx="3" fill="#2E7D67"/>
+    <text x="646" y="106" text-anchor="middle" fill="#FFFFFF" class="sans badge">PK</text>
+    <text x="662" y="107" class="sans col-pk">id</text>
+    <text x="858" y="107" text-anchor="end" class="col-type">int</text>
+    <rect x="636" y="114" width="20" height="14" rx="3" fill="#6B7280"/>
+    <text x="646" y="124" text-anchor="middle" fill="#FFFFFF" class="sans badge">FK</text>
+    <text x="662" y="125" class="sans col-name">paper_id</text>
+    <text x="858" y="125" text-anchor="end" class="col-type">int → Paper</text>
+    <line x1="636" y1="133" x2="858" y2="133" stroke="#E5E9F0" stroke-width="1"/>
+    <text x="638" y="148" class="sans col-name">is_relevant</text>
+    <text x="858" y="148" text-anchor="end" class="col-type">bool?</text>
+    <text x="638" y="166" class="sans col-name">confidence</text>
+    <text x="858" y="166" text-anchor="end" class="col-type">float?</text>
+    <text x="638" y="184" class="sans col-name">detected_clues, explanation</text>
+    <text x="858" y="184" text-anchor="end" class="col-type">str?</text>
+    <text x="638" y="202" class="sans col-name">provider, model_name</text>
+    <text x="858" y="202" text-anchor="end" class="col-type">str?</text>
+  </g>
+
+  <!-- 4. PaperContent -->
+  <g id="tbl-content">
+    <rect x="896" y="56" width="234" height="170" rx="9" fill="#FFFFFF" stroke="#3D8B74" stroke-width="1.4"/>
+    <path d="M 896 65 Q 896 56 905 56 L 1121 56 Q 1130 56 1130 65 L 1130 86 L 896 86 Z" fill="#2E7D67"/>
+    <text x="908" y="75" fill="#FFFFFF" class="sans tbl-name">PaperContent</text>
+    <rect x="906" y="96" width="20" height="14" rx="3" fill="#2E7D67"/>
+    <text x="916" y="106" text-anchor="middle" fill="#FFFFFF" class="sans badge">PK</text>
+    <text x="932" y="107" class="sans col-pk">id</text>
+    <text x="1120" y="107" text-anchor="end" class="col-type">int</text>
+    <rect x="906" y="114" width="20" height="14" rx="3" fill="#6B7280"/>
+    <text x="916" y="124" text-anchor="middle" fill="#FFFFFF" class="sans badge">FK</text>
+    <text x="932" y="125" class="sans col-name">paper_id</text>
+    <text x="1120" y="125" text-anchor="end" class="col-type">int → Paper</text>
+    <line x1="906" y1="133" x2="1120" y2="133" stroke="#E5E9F0" stroke-width="1"/>
+    <text x="908" y="148" class="sans col-name">format</text>
+    <text x="1120" y="148" text-anchor="end" class="col-type">"xml" | "pdf"</text>
+    <text x="908" y="166" class="sans col-name">blob_url, pdf_url</text>
+    <text x="1120" y="166" text-anchor="end" class="col-type">str?</text>
+    <text x="908" y="184" class="sans col-name">source</text>
+    <text x="1120" y="184" text-anchor="end" class="col-type">str?</text>
+    <text x="908" y="202" class="sans col-name">is_broken, broken_reason</text>
+    <text x="1120" y="202" text-anchor="end" class="col-type">bool?, str?</text>
+  </g>
+
+  <!-- ==================== ROW 2: CORE EXTRACTION & RUNS ==================== -->
+
+  <!-- 5. ExtractionRun -->
+  <g id="tbl-run">
+    <rect x="30" y="340" width="248" height="224" rx="9" fill="#FFFFFF" stroke="#C98236" stroke-width="1.4"/>
+    <path d="M 30 349 Q 30 340 39 340 L 269 340 Q 278 340 278 349 L 278 370 L 30 370 Z" fill="#B87328"/>
+    <text x="42" y="359" fill="#FFFFFF" class="sans tbl-name">ExtractionRun</text>
+    <rect x="40" y="380" width="20" height="14" rx="3" fill="#B87328"/>
+    <text x="50" y="390" text-anchor="middle" fill="#FFFFFF" class="sans badge">PK</text>
+    <text x="66" y="391" class="sans col-pk">run_identifier</text>
+    <text x="268" y="391" text-anchor="end" class="col-type">int</text>
+    <line x1="40" y1="399" x2="268" y2="399" stroke="#E5E9F0" stroke-width="1"/>
+    <text x="42" y="414" class="sans col-name">experiment_name, corpus</text>
+    <text x="268" y="414" text-anchor="end" class="col-type">str</text>
+    <text x="42" y="432" class="sans col-name">spec_hash, spec_json</text>
+    <text x="268" y="432" text-anchor="end" class="col-type">str?, JSON</text>
+    <text x="42" y="450" class="sans col-name">status</text>
+    <text x="268" y="450" text-anchor="end" class="col-type">RunStatus</text>
+    <text x="42" y="468" class="sans col-name">git_sha, git_dirty</text>
+    <text x="268" y="468" text-anchor="end" class="col-type">str?, bool?</text>
+    <text x="42" y="486" class="sans col-name">n_llm_calls, n_cache_hits</text>
+    <text x="268" y="486" text-anchor="end" class="col-type">int?</text>
+    <text x="42" y="504" class="sans col-name">tokens_in, tokens_out</text>
+    <text x="268" y="504" text-anchor="end" class="col-type">int?</text>
+    <text x="42" y="522" class="sans col-name">cost_usd</text>
+    <text x="268" y="522" text-anchor="end" class="col-type">float?</text>
+    <text x="42" y="540" class="sans col-name">metrics_json</text>
+    <text x="268" y="540" text-anchor="end" class="col-type">JSON</text>
+  </g>
+
+  <!-- 6. PeptideEntry (Core Extraction Table) -->
+  <g id="tbl-peptide">
+    <rect x="322" y="324" width="330" height="366" rx="9" fill="#FFFFFF" stroke="#5B4B96" stroke-width="1.8"/>
+    <path d="M 322 333 Q 322 324 331 324 L 643 324 Q 652 324 652 333 L 652 354 L 322 354 Z" fill="#5B4B96"/>
+    <text x="334" y="343" fill="#FFFFFF" class="sans tbl-name">PeptideEntry  (Core Extracted Record)</text>
+    <rect x="332" y="364" width="20" height="14" rx="3" fill="#5B4B96"/>
+    <text x="342" y="374" text-anchor="middle" fill="#FFFFFF" class="sans badge">PK</text>
+    <text x="358" y="375" class="sans col-pk">id</text>
+    <text x="642" y="375" text-anchor="end" class="col-type">int</text>
+    <rect x="332" y="382" width="20" height="14" rx="3" fill="#6B7280"/>
+    <text x="342" y="392" text-anchor="middle" fill="#FFFFFF" class="sans badge">FK</text>
+    <text x="358" y="393" class="sans col-name">paper_id</text>
+    <text x="642" y="393" text-anchor="end" class="col-type">int → PaperMetadata</text>
+    <rect x="332" y="400" width="20" height="14" rx="3" fill="#6B7280"/>
+    <text x="342" y="410" text-anchor="middle" fill="#FFFFFF" class="sans badge">FK</text>
+    <text x="358" y="411" class="sans col-name">run_identifier</text>
+    <text x="642" y="411" text-anchor="end" class="col-type">int → ExtractionRun</text>
+    <line x1="332" y1="419" x2="642" y2="419" stroke="#E5E9F0" stroke-width="1"/>
+    <text x="334" y="434" class="sans col-name">sequence, length</text>
+    <text x="642" y="434" text-anchor="end" class="col-type">str, int</text>
+    <text x="334" y="452" class="sans col-name">type (morphology)</text>
+    <text x="642" y="452" text-anchor="end" class="col-type">AssemblyType?</text>
+    <text x="334" y="470" class="sans col-name">n_terminal, c_terminal</text>
+    <text x="642" y="470" text-anchor="end" class="col-type">str?</text>
+    <text x="334" y="488" class="sans col-name">temperature, ph</text>
+    <text x="642" y="488" text-anchor="end" class="col-type">float?</text>
+    <text x="334" y="506" class="sans col-name">peptide_concentration</text>
+    <text x="642" y="506" text-anchor="end" class="col-type">float?</text>
+    <text x="334" y="524" class="sans col-name">incubation_period</text>
+    <text x="642" y="524" text-anchor="end" class="col-type">float?</text>
+    <text x="334" y="542" class="sans col-name">solution, solvent, volume_ratio</text>
+    <text x="642" y="542" text-anchor="end" class="col-type">str?</text>
+    <text x="334" y="560" class="sans col-name">peptide_conjugate_mixture, partner</text>
+    <text x="642" y="560" text-anchor="end" class="col-type">Enum?, str?</text>
+    <text x="334" y="578" class="sans col-name">linear_cyclic, chirality</text>
+    <text x="642" y="578" text-anchor="end" class="col-type">Enum?, str?</text>
+    <text x="334" y="596" class="sans col-name">detection_method, prep_protocol</text>
+    <text x="642" y="596" text-anchor="end" class="col-type">str?</text>
+    <line x1="332" y1="606" x2="642" y2="606" stroke="#E5E9F0" stroke-width="1"/>
+    <text x="334" y="622" class="sans col-name">evidence_span</text>
+    <text x="642" y="622" text-anchor="end" class="col-type">JSON (node IDs)</text>
+    <text x="334" y="640" class="sans col-name">extraction_mode</text>
+    <text x="642" y="640" text-anchor="end" class="col-type">"manual" | "llm"</text>
+    <text x="334" y="658" class="sans col-name">extraction_method, model</text>
+    <text x="642" y="658" text-anchor="end" class="col-type">Enum?, str?</text>
+    <text x="334" y="676" class="sans col-name">pmid, database</text>
+    <text x="642" y="676" text-anchor="end" class="col-type">str?</text>
+  </g>
+
+  <!-- 7. ExtractionEvaluation -->
+  <g id="tbl-eval">
+    <rect x="716" y="324" width="414" height="156" rx="9" fill="#FFFFFF" stroke="#C98236" stroke-width="1.4"/>
+    <path d="M 716 333 Q 716 324 725 324 L 1121 324 Q 1130 324 1130 333 L 1130 354 L 716 354 Z" fill="#B87328"/>
+    <text x="728" y="343" fill="#FFFFFF" class="sans tbl-name">ExtractionEvaluation  (Reference-Free)</text>
+    <rect x="726" y="364" width="20" height="14" rx="3" fill="#B87328"/>
+    <text x="736" y="374" text-anchor="middle" fill="#FFFFFF" class="sans badge">PK</text>
+    <text x="752" y="375" class="sans col-pk">id</text>
+    <text x="1120" y="375" text-anchor="end" class="col-type">int</text>
+    <rect x="726" y="382" width="20" height="14" rx="3" fill="#6B7280"/>
+    <text x="736" y="392" text-anchor="middle" fill="#FFFFFF" class="sans badge">FK</text>
+    <text x="752" y="393" class="sans col-name">peptide_entry_id</text>
+    <text x="1120" y="393" text-anchor="end" class="col-type">int → PeptideEntry</text>
+    <line x1="726" y1="401" x2="1120" y2="401" stroke="#E5E9F0" stroke-width="1"/>
+    <text x="728" y="417" class="sans col-name">completeness_rate, groundness_rate, faithfulness_rate</text>
+    <text x="1120" y="417" text-anchor="end" class="col-type">float?</text>
+    <text x="728" y="435" class="sans col-name">explanation</text>
+    <text x="1120" y="435" text-anchor="end" class="col-type">str?</text>
+    <text x="728" y="453" class="sans col-name">run_identifier, created_at</text>
+    <text x="1120" y="453" text-anchor="end" class="col-type">int?, datetime</text>
+  </g>
+
+  <!-- 8. GoldenDisagreementAudit -->
+  <g id="tbl-audit">
+    <rect x="716" y="504" width="414" height="186" rx="9" fill="#FFFFFF" stroke="#C98236" stroke-width="1.4"/>
+    <path d="M 716 513 Q 716 504 725 504 L 1121 504 Q 1130 504 1130 513 L 1130 534 L 716 534 Z" fill="#B87328"/>
+    <text x="728" y="523" fill="#FFFFFF" class="sans tbl-name">GoldenDisagreementAudit  (VLM Adjudicator)</text>
+    <rect x="726" y="544" width="20" height="14" rx="3" fill="#B87328"/>
+    <text x="736" y="554" text-anchor="middle" fill="#FFFFFF" class="sans badge">PK</text>
+    <text x="752" y="555" class="sans col-pk">id</text>
+    <text x="1120" y="555" text-anchor="end" class="col-type">int</text>
+    <rect x="726" y="562" width="20" height="14" rx="3" fill="#6B7280"/>
+    <text x="736" y="572" text-anchor="middle" fill="#FFFFFF" class="sans badge">FK</text>
+    <text x="752" y="573" class="sans col-name">paper_id, manual_entry_id, llm_entry_id</text>
+    <text x="1120" y="573" text-anchor="end" class="col-type">int? → Paper / Peptide</text>
+    <line x1="726" y1="581" x2="1120" y2="581" stroke="#E5E9F0" stroke-width="1"/>
+    <text x="728" y="597" class="sans col-name">audit_type, field_name, sequence</text>
+    <text x="1120" y="597" text-anchor="end" class="col-type">AuditType, str</text>
+    <text x="728" y="615" class="sans col-name">manual_value, llm_value</text>
+    <text x="1120" y="615" text-anchor="end" class="col-type">str?</text>
+    <text x="728" y="633" class="sans col-name">verdict, human_verdict, confidence</text>
+    <text x="1120" y="633" text-anchor="end" class="col-type">Verdict, float?</text>
+    <text x="728" y="651" class="sans col-name">evidence_tag, source_quote, reason</text>
+    <text x="1120" y="651" text-anchor="end" class="col-type">str?</text>
+    <text x="728" y="669" class="sans col-name">llm_run_identifier, audit_run_identifier</text>
+    <text x="1120" y="669" text-anchor="end" class="col-type">int</text>
+  </g>
+
+  <!-- ==================== RELATIONSHIPS ==================== -->
+
+  <!-- RawProviderRecord -> PaperMetadata -->
+  <line x1="266" y1="130" x2="307" y2="130" stroke="#4A5568" stroke-width="1.5" stroke-dasharray="4,3" marker-end="url(#arr-rel)"/>
+  <text x="286" y="122" text-anchor="middle" class="sans rel-label">norm</text>
+
+  <!-- PaperMetadata -> PaperRelevance (1:N) -->
+  <line x1="578" y1="120" x2="623" y2="120" stroke="#4A5568" stroke-width="1.6" marker-end="url(#arr-rel)"/>
+  <text x="600" y="113" text-anchor="middle" class="sans rel-label">1 : N</text>
+
+  <!-- PaperMetadata -> PaperContent (1:N) -->
+  <path d="M 578 242 L 1013 242 L 1013 229" fill="none" stroke="#4A5568" stroke-width="1.6" marker-end="url(#arr-rel)"/>
+  <text x="800" y="255" text-anchor="middle" class="sans rel-label">1 : N (paper_id)</text>
+
+  <!-- PaperMetadata -> PeptideEntry (1:N) -->
+  <line x1="444" y1="278" x2="444" y2="321" stroke="#5B4B96" stroke-width="1.7" marker-end="url(#arr-rel-lav)"/>
+  <text x="480" y="304" text-anchor="middle" class="sans rel-label">1 : N (paper_id)</text>
+
+  <!-- ExtractionRun -> PeptideEntry (1:N) -->
+  <line x1="278" y1="408" x2="319" y2="408" stroke="#B87328" stroke-width="1.6" marker-end="url(#arr-rel-amber)"/>
+  <text x="298" y="400" text-anchor="middle" class="sans rel-label">1 : N</text>
+
+  <!-- PeptideEntry -> ExtractionEvaluation (1:N) -->
+  <line x1="652" y1="390" x2="713" y2="390" stroke="#B87328" stroke-width="1.6" marker-end="url(#arr-rel-amber)"/>
+  <text x="682" y="382" text-anchor="middle" class="sans rel-label">1 : N</text>
+
+  <!-- PeptideEntry -> GoldenDisagreementAudit (1:N) -->
+  <line x1="652" y1="570" x2="713" y2="570" stroke="#B87328" stroke-width="1.6" marker-end="url(#arr-rel-amber)"/>
+  <text x="682" y="562" text-anchor="middle" class="sans rel-label">1 : N</text>
+
+  <!-- Legend bar -->
+  <rect x="30" y="710" width="1100" height="32" rx="7" fill="#F4F1EA" stroke="#D5CFC4" stroke-width="1"/>
+  <rect x="46" y="719" width="20" height="14" rx="3" fill="#3B6998"/>
+  <text x="56" y="729" text-anchor="middle" fill="#FFFFFF" class="sans badge">PK</text>
+  <text x="74" y="730" class="sans legend-text">Primary Key</text>
+
+  <rect x="166" y="719" width="20" height="14" rx="3" fill="#6B7280"/>
+  <text x="176" y="729" text-anchor="middle" fill="#FFFFFF" class="sans badge">FK</text>
+  <text x="194" y="730" class="sans legend-text">Foreign Key</text>
+
+  <circle cx="292" cy="726" r="5" fill="#3B6998"/>
+  <text x="304" y="730" class="sans legend-text">Discovery &amp; Paper Metadata</text>
+
+  <circle cx="482" cy="726" r="5" fill="#2E7D67"/>
+  <text x="494" y="730" class="sans legend-text">Screening &amp; Full-Text Storage</text>
+
+  <circle cx="688" cy="726" r="5" fill="#5B4B96"/>
+  <text x="700" y="730" class="sans legend-text">Extracted Peptide Records</text>
+
+  <circle cx="874" cy="726" r="5" fill="#B87328"/>
+  <text x="886" y="730" class="sans legend-text">Evaluation, Audit &amp; Experiment Runs</text>
+</svg>

@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 248" width="1120" height="248">
+  <defs>
+    <style>
+      .sans { font-family: "Noto Sans", "Liberation Sans", "Nimbus Sans", "Helvetica Neue", Arial, sans-serif; }
+      .title { font-size: 17px; font-weight: 700; fill: #1F242D; letter-spacing: -0.2px; }
+      .stage-title { font-size: 13px; font-weight: 700; fill: #FFFFFF; }
+      .row-main { font-size: 11.5px; font-weight: 600; fill: #1F242D; }
+      .row-main-sm { font-size: 10.5px; font-weight: 600; fill: #1F242D; }
+      .row-sub { font-size: 10.5px; fill: #525760; }
+      .opt-badge { font-size: 8.5px; font-weight: 700; fill: #3B6998; }
+      .arrow-label { font-size: 10px; font-weight: 600; font-style: italic; fill: #3A3D45; }
+      .pill-usable { font-size: 10.5px; font-weight: 700; fill: #174A3B; }
+      .pill-discard { font-size: 10.5px; font-weight: 700; fill: #8C3B3B; }
+      .pill-out { font-size: 11px; font-weight: 700; fill: #47397A; }
+    </style>
+
+    <marker id="arrow-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#3A3D45"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="1120" height="248" rx="12" fill="#FAF8F5"/>
+
+  <!-- Title -->
+  <text x="560" y="30" text-anchor="middle" class="sans title">Pre-Extraction Pipeline: Discovery, Filtering &amp; Content Processing</text>
+
+  <!-- ==================== STAGE 1: LITERATURE DISCOVERY ==================== -->
+  <g>
+    <rect x="24" y="46" width="314" height="180" rx="12" fill="#EBF2FA" stroke="#4A77A8" stroke-width="1.4"/>
+    <rect x="36" y="57" width="290" height="30" rx="7" fill="#3B6998"/>
+    <!-- Icon: Magnifying glass -->
+    <circle cx="56" cy="70.5" r="5.5" fill="none" stroke="#FFFFFF" stroke-width="1.8"/>
+    <line x1="60" y1="74.5" x2="64.5" y2="79" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+    <text x="74" y="76.5" class="sans stage-title">1. Literature Discovery</text>
+  </g>
+
+  <!-- Stage 1 inner card -->
+  <rect x="36" y="96" width="290" height="118" rx="8" fill="#FFFFFF" stroke="#C5D8EC" stroke-width="1"/>
+
+  <!-- Row 1.1: Providers (globe icon) -->
+  <circle cx="56" cy="116" r="7" fill="none" stroke="#3B6998" stroke-width="1.4"/>
+  <ellipse cx="56" cy="116" rx="3.2" ry="7" fill="none" stroke="#3B6998" stroke-width="1.1"/>
+  <line x1="49" y1="116" x2="63" y2="116" stroke="#3B6998" stroke-width="1.1"/>
+  <text x="72" y="120" class="sans row-main">NCBI (PMC OA) · Scopus</text>
+  <line x1="48" y1="134" x2="314" y2="134" stroke="#E8F0F8" stroke-width="1"/>
+
+  <!-- Row 1.2: Extensible query search (plus-circle icon) -->
+  <circle cx="56" cy="153" r="6.8" fill="none" stroke="#3B6998" stroke-width="1.4"/>
+  <line x1="56" y1="149.2" x2="56" y2="156.8" stroke="#3B6998" stroke-width="1.5" stroke-linecap="round"/>
+  <line x1="52.2" y1="153" x2="59.8" y2="153" stroke="#3B6998" stroke-width="1.5" stroke-linecap="round"/>
+  <text x="72" y="157" class="sans row-main">Query Search</text>
+  <text x="158" y="157" class="sans row-sub">· extensible APIs</text>
+  <line x1="48" y1="172" x2="314" y2="172" stroke="#E8F0F8" stroke-width="1"/>
+
+  <!-- Row 1.3: Optional DOI dedup & abstract completion (filter icon + optional badge) -->
+  <polygon points="49,186 63,186 58,192.5 58,198 54,198 54,192.5" fill="none" stroke="#3B6998" stroke-width="1.4" stroke-linejoin="round"/>
+  <text x="72" y="195.5" class="sans row-main-sm">DOI Dedup · Abstract Completion</text>
+  <rect x="264" y="184" width="46" height="15" rx="4" fill="#E3ECF7" stroke="#4A77A8" stroke-width="0.9" stroke-dasharray="3,2"/>
+  <text x="287" y="194.5" text-anchor="middle" class="sans opt-badge">optional</text>
+
+  <!-- ==================== ARROW 1 -> 2 ==================== -->
+  <line x1="338" y1="136" x2="399" y2="136" stroke="#3A3D45" stroke-width="2" marker-end="url(#arrow-dark)"/>
+  <text x="368.5" y="124" text-anchor="middle" class="sans arrow-label">Metadata</text>
+
+  <!-- ==================== STAGE 2: LLM RELEVANCE FILTERING ==================== -->
+  <g>
+    <rect x="403" y="46" width="314" height="180" rx="12" fill="#E8F5F0" stroke="#3D8B74" stroke-width="1.4"/>
+    <rect x="415" y="57" width="290" height="30" rx="7" fill="#2E7D67"/>
+    <!-- Icon: Sparkle / LLM -->
+    <path d="M 435 63.5 L 437 69.5 L 443 71.5 L 437 73.5 L 435 79.5 L 433 73.5 L 427 71.5 L 433 69.5 Z" fill="#FFFFFF"/>
+    <text x="452" y="76.5" class="sans stage-title">2. LLM Relevance Filtering</text>
+  </g>
+
+  <!-- Stage 2 inner card -->
+  <rect x="415" y="96" width="290" height="118" rx="8" fill="#FFFFFF" stroke="#C2E0D5" stroke-width="1"/>
+
+  <!-- Row 2.1: LLM input (funnel icon) -->
+  <polygon points="428,110 442,110 437,116.5 437,122 433,122 433,116.5" fill="none" stroke="#2E7D67" stroke-width="1.4" stroke-linejoin="round"/>
+  <text x="451" y="120" class="sans row-main">Title &amp; Abstract → LLM</text>
+  <line x1="427" y1="134" x2="693" y2="134" stroke="#E3F2EC" stroke-width="1"/>
+
+  <!-- Row 2.2: Structured fields (sliders/list icon) -->
+  <line x1="428" y1="149" x2="442" y2="149" stroke="#5B4B96" stroke-width="1.5" stroke-linecap="round"/>
+  <line x1="428" y1="154" x2="439" y2="154" stroke="#5B4B96" stroke-width="1.5" stroke-linecap="round"/>
+  <line x1="428" y1="159" x2="436" y2="159" stroke="#5B4B96" stroke-width="1.5" stroke-linecap="round"/>
+  <text x="451" y="157" class="sans row-sub">Confidence (0–1) · clues · explanation</text>
+  <line x1="427" y1="171" x2="693" y2="171" stroke="#E3F2EC" stroke-width="1"/>
+
+  <!-- Row 2.3: Side-by-side Relevant / Not Relevant pills -->
+  <rect x="427" y="180" width="122" height="24" rx="5" fill="#E8F5F0" stroke="#2E7D67" stroke-width="1.2"/>
+  <path d="M 442 192 L 445.5 195.5 L 451.5 188.5" fill="none" stroke="#174A3B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="459" y="195.5" class="sans pill-usable">Relevant</text>
+
+  <rect x="559" y="180" width="134" height="24" rx="5" fill="#FDF2F2" stroke="#C06060" stroke-width="1.2" stroke-dasharray="3,2"/>
+  <path d="M 571.5 188.5 L 578.5 195.5 M 578.5 188.5 L 571.5 195.5" fill="none" stroke="#8C3B3B" stroke-width="1.7" stroke-linecap="round"/>
+  <text x="586" y="195.5" class="sans pill-discard">Not Relevant</text>
+
+  <!-- ==================== ARROW 2 -> 3 ==================== -->
+  <line x1="717" y1="136" x2="778" y2="136" stroke="#3A3D45" stroke-width="2" marker-end="url(#arrow-dark)"/>
+  <text x="747.5" y="124" text-anchor="middle" class="sans arrow-label">Relevant</text>
+
+  <!-- ==================== STAGE 3: CONTENT RETRIEVAL & PROCESSING ==================== -->
+  <g>
+    <rect x="782" y="46" width="314" height="180" rx="12" fill="#FDF3E7" stroke="#C98236" stroke-width="1.4"/>
+    <rect x="794" y="57" width="290" height="30" rx="7" fill="#B87328"/>
+    <!-- Icon: Document -->
+    <path d="M 808 64 L 816 64 L 820 68 L 820 79 L 808 79 Z" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linejoin="round"/>
+    <path d="M 816 64 L 816 68 L 820 68" fill="none" stroke="#FFFFFF" stroke-width="1.4"/>
+    <text x="830" y="76.5" class="sans stage-title">3. Content Retrieval &amp; Processing</text>
+  </g>
+
+  <!-- Stage 3 inner card -->
+  <rect x="794" y="96" width="290" height="118" rx="8" fill="#FFFFFF" stroke="#EBD3B5" stroke-width="1"/>
+
+  <!-- Row 3.1: Retrieval (download arrow icon) -->
+  <path d="M 814 109 L 814 119 M 810 115.5 L 814 119.5 L 818 115.5" fill="none" stroke="#B87328" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M 807.5 121.5 L 820.5 121.5" stroke="#B87328" stroke-width="1.5" stroke-linecap="round"/>
+  <text x="830" y="120" class="sans row-main">NCBI (JATS / PDF) · OpenAlex (PDF)</text>
+  <line x1="806" y1="134" x2="1072" y2="134" stroke="#F5E6D3" stroke-width="1"/>
+
+  <!-- Row 3.2: PDF Processing (code/parse brackets icon) -->
+  <path d="M 810 148 L 806.5 152.5 L 810 157 M 818 148 L 821.5 152.5 L 818 157" fill="none" stroke="#B87328" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="815.5" y1="147.5" x2="812.5" y2="157.5" stroke="#B87328" stroke-width="1.3" stroke-linecap="round"/>
+  <text x="830" y="156.5" class="sans row-main">GROBID</text>
+  <text x="880" y="156.5" class="sans row-sub">(primary) ·</text>
+  <text x="939" y="156.5" class="sans row-main">PyPDF</text>
+  <text x="979" y="156.5" class="sans row-sub">(fallback)</text>
+  <line x1="806" y1="170" x2="1072" y2="170" stroke="#F5E6D3" stroke-width="1"/>
+
+  <!-- Row 3.3: Extraction-ready output (Lavender pill) -->
+  <rect x="804" y="177" width="270" height="29" rx="6" fill="#F1EEFA" stroke="#5B4B96" stroke-width="1.2"/>
+  <!-- Mini hierarchy icon -->
+  <circle cx="821" cy="185" r="2.2" fill="#5B4B96"/>
+  <circle cx="815.5" cy="196.5" r="2.2" fill="#5B4B96"/>
+  <circle cx="826.5" cy="196.5" r="2.2" fill="#5B4B96"/>
+  <path d="M 821 187.2 L 821 191.5 L 815.5 191.5 L 815.5 194.3 M 821 191.5 L 826.5 191.5 L 826.5 194.3" fill="none" stroke="#5B4B96" stroke-width="1.2"/>
+  <text x="837" y="195.5" class="sans pill-out">Prose · Tables · Figures</text>
+  <text x="980" y="195.5" class="sans row-sub">→ Extraction</text>
+</svg>

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 478" width="360" height="478">
+  <defs>
+    <style>
+      .sans { font-family: "Noto Sans", "Liberation Sans", "Nimbus Sans", "Helvetica Neue", Arial, sans-serif; }
+      .mono { font-family: "Liberation Mono", "DejaVu Sans Mono", "Courier New", monospace; }
+      .title { font-size: 13.5px; font-weight: 700; fill: #1F242D; }
+      .pill { font-size: 9.8px; font-weight: 700; fill: #FFFFFF; }
+      .hdr { font-size: 9.6px; font-weight: 700; fill: #FFFFFF; }
+      .hdr-sub-blue { font-size: 8.2px; fill: #D9E8F7; }
+      .hdr-sub-amber { font-size: 8.2px; fill: #FCE6CC; }
+      .hdr-sub-teal { font-size: 8.2px; fill: #D6F0E6; }
+      .body { font-size: 9.6px; fill: #2B2F38; }
+      .code { font-size: 9px; fill: #1F242D; }
+      .code-dim { font-size: 8.8px; fill: #4E535C; }
+      .code-blue { font-size: 9px; font-weight: 700; fill: #3B6998; }
+      .code-amber { font-size: 9px; font-weight: 700; fill: #B87328; }
+      .code-teal { font-size: 9px; font-weight: 700; fill: #2E7D67; }
+      .code-lav { font-size: 9px; font-weight: 700; fill: #5B4B96; }
+      .annot { font-size: 8.8px; font-style: italic; fill: #4E535C; }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="360" height="478" rx="8" fill="#FAF8F5"/>
+
+  <!-- Title -->
+  <text x="180" y="24" text-anchor="middle" class="sans title">Two-Pass Factored Prompts</text>
+
+  <!-- ==================== PASS 1 ==================== -->
+  <rect x="12" y="36" width="336" height="186" rx="8" fill="#EBF2FA" stroke="#4A77A8" stroke-width="1.2"/>
+  <rect x="20" y="44" width="218" height="20" rx="5" fill="#3B6998"/>
+  <text x="129" y="58" text-anchor="middle" class="sans pill">Pass 1 — Shared Defaults &amp; Prose</text>
+
+  <!-- Pass 1 SystemMessage -->
+  <rect x="20" y="70" width="320" height="94" rx="7" fill="#FFFFFF" stroke="#3B6998" stroke-width="1.1"/>
+  <rect x="20" y="70" width="320" height="20" rx="7" fill="#3B6998"/>
+  <rect x="20" y="84" width="320" height="6" fill="#3B6998"/>
+  <text x="29" y="84" class="mono hdr">SystemMessage</text>
+  <text x="331" y="84" text-anchor="end" class="mono hdr-sub-blue">SHARED_CONDITIONS_PROMPT</text>
+
+  <text x="29" y="106" class="sans body"><tspan font-weight="700">1. shared_conditions:</tspan> Paper-wide defaults</text>
+  <text x="40" y="119" class="sans body">(<tspan class="mono code-dim">24 h→1440</tspan>, <tspan class="mono code-dim">RT→25 °C</tspan>) + <tspan class="mono code-lav">evidence_span</tspan>.</text>
+  <text x="29" y="136" class="sans body"><tspan font-weight="700">2. prose_entries:</tspan> Non-table entries only (<tspan class="mono code-blue">[]</tspan> if none).</text>
+  <text x="29" y="153" class="sans body"><tspan font-weight="700">+ LOCATION_GROUNDING_RULES</tspan> (exact tags, null).</text>
+
+  <!-- Pass 1 HumanMessage -->
+  <rect x="20" y="170" width="320" height="44" rx="7" fill="#FFFFFF" stroke="#2E7D67" stroke-width="1.1"/>
+  <rect x="20" y="170" width="320" height="19" rx="7" fill="#2E7D67"/>
+  <rect x="20" y="183" width="320" height="6" fill="#2E7D67"/>
+  <text x="29" y="183" class="mono hdr">HumanMessage</text>
+  <text x="331" y="183" text-anchor="end" class="mono hdr-sub-teal">content: str</text>
+  <text x="29" y="205" class="mono code-teal">"Fulltext:\n\n{prose_text}"</text>
+
+  <!-- ==================== PASS 2 ==================== -->
+  <rect x="12" y="232" width="336" height="234" rx="8" fill="#FDF3E7" stroke="#C98236" stroke-width="1.2"/>
+  <rect x="20" y="240" width="248" height="20" rx="5" fill="#B87328"/>
+  <text x="144" y="254" text-anchor="middle" class="sans pill">Pass 2 — Per-Table / Figure Image</text>
+
+  <!-- Pass 2 SystemMessage -->
+  <rect x="20" y="266" width="320" height="96" rx="7" fill="#FFFFFF" stroke="#C98236" stroke-width="1.1"/>
+  <rect x="20" y="266" width="320" height="20" rx="7" fill="#B87328"/>
+  <rect x="20" y="280" width="320" height="6" fill="#B87328"/>
+  <text x="29" y="280" class="mono hdr">SystemMessage</text>
+  <text x="331" y="280" text-anchor="end" class="mono hdr-sub-amber">TABLE_EXTRACTION_PROMPT</text>
+
+  <text x="29" y="302" class="sans body"><tspan font-weight="700">1.</tspan> Extract <tspan font-weight="700">every</tspan> row &amp; cell (incl. <tspan class="mono code-amber">"none"</tspan>, gel type).</text>
+  <text x="29" y="318" class="sans body"><tspan font-weight="700">2.</tspan> Group by <tspan class="mono code-amber">CompactTableRow</tspan>; 1-letter; row caps.</text>
+  <text x="29" y="334" class="sans body"><tspan font-weight="700">3.</tspan> Omit shared defaults unless overridden.</text>
+  <text x="29" y="352" class="sans annot">Pass 2B (figures): phase/sweep points; [] if micrograph.</text>
+
+  <!-- Pass 2 HumanMessage -->
+  <rect x="20" y="368" width="320" height="90" rx="7" fill="#FFFFFF" stroke="#2E7D67" stroke-width="1.1"/>
+  <rect x="20" y="368" width="320" height="19" rx="7" fill="#2E7D67"/>
+  <rect x="20" y="381" width="320" height="6" fill="#2E7D67"/>
+  <text x="29" y="381" class="mono hdr">HumanMessage</text>
+  <text x="331" y="381" text-anchor="end" class="mono hdr-sub-teal">list[dict] (text + image)</text>
+
+  <text x="29" y="402" class="mono code-teal">1. text:</text>
+  <text x="78" y="402" class="mono code-blue">Shared: {shared_summary}</text>
+  <text x="78" y="416" class="mono code-dim">ID: [{table_id}] {caption_text}</text>
+  <text x="78" y="430" class="mono code-dim">Extract every row &amp; tested cell.</text>
+  <text x="29" y="447" class="mono code-amber">2. image_url:</text>
+  <text x="108" y="447" class="mono code-dim">data:image/png;base64,...</text>
+</svg>

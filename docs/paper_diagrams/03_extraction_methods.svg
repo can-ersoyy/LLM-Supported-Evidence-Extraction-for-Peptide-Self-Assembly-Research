@@ -1,0 +1,181 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 720" width="1140" height="720">
+  <defs>
+    <style>
+      .serif { font-family: "Noto Sans", "Liberation Sans", "Nimbus Sans", "Helvetica Neue", Arial, sans-serif; }
+      .title { font-size: 18px; font-weight: 700; fill: #1F242D; letter-spacing: -0.2px; }
+      .panel-title { font-size: 13.5px; font-weight: 700; fill: #1F242D; }
+      .pill-text { font-size: 11.5px; font-weight: 700; fill: #FFFFFF; }
+      .box-title { font-size: 12px; font-weight: 700; fill: #1F242D; }
+      .box-sub { font-size: 10.5px; fill: #4E535C; }
+      .small-tag { font-size: 9.8px; font-weight: 700; fill: #5B4B96; letter-spacing: 0.4px; }
+      .annot { font-size: 10.2px; font-style: italic; fill: #3A3D45; }
+    </style>
+
+    <marker id="arr-dark" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#3A3D45"/>
+    </marker>
+    <marker id="arr-lav" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#5B4B96"/>
+    </marker>
+    <marker id="arr-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2E7D67"/>
+    </marker>
+    <marker id="arr-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#3B6998"/>
+    </marker>
+    <filter id="shadow" x="-3%" y="-3%" width="106%" height="110%">
+      <feDropShadow dx="0" dy="2" stdDeviation="2.5" flood-color="#1F242D" flood-opacity="0.06"/>
+    </filter>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0" y="0" width="1140" height="720" rx="12" fill="#FAF8F5"/>
+
+  <!-- Main Title -->
+  <text x="570" y="34" text-anchor="middle" class="serif title">Overview of Structured Peptide Extraction Methods</text>
+
+  <!-- ==================== PANEL A: SINGLE-PASS BASELINES ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="28" y="54" width="1084" height="148" rx="12" fill="#EBF2FA" stroke="#4A77A8" stroke-width="1.3"/>
+    <rect x="44" y="66" width="278" height="24" rx="6" fill="#3B6998"/>
+    <text x="183" y="82" text-anchor="middle" fill="#FFFFFF" class="serif pill-text">A)  Single-Pass Extraction Baselines</text>
+  </g>
+
+  <!-- 3 Single-pass variants -->
+  <rect x="48" y="104" width="226" height="80" rx="8" fill="#FFFFFF" stroke="#4A77A8" stroke-width="1.2"/>
+  <text x="161" y="128" text-anchor="middle" class="serif box-title">1. Direct Raw PDF</text>
+  <text x="161" y="146" text-anchor="middle" class="serif box-sub">Base64 PDF sent directly to VLM</text>
+  <text x="161" y="162" text-anchor="middle" class="serif box-sub">(no GROBID parsing or node IDs)</text>
+
+  <rect x="294" y="104" width="226" height="80" rx="8" fill="#FFFFFF" stroke="#4A77A8" stroke-width="1.2"/>
+  <text x="407" y="128" text-anchor="middle" class="serif box-title">2. Text-Only Grounded</text>
+  <text x="407" y="146" text-anchor="middle" class="serif box-sub">Node tree serialized to citation-</text>
+  <text x="407" y="162" text-anchor="middle" class="serif box-sub">tagged text [sec/p/s/table]</text>
+
+  <rect x="540" y="104" width="226" height="80" rx="8" fill="#FFFFFF" stroke="#4A77A8" stroke-width="1.2"/>
+  <text x="653" y="128" text-anchor="middle" class="serif box-title">3. Single-Pass Multimodal</text>
+  <text x="653" y="146" text-anchor="middle" class="serif box-sub">Interleaved prose text + cropped</text>
+  <text x="653" y="162" text-anchor="middle" class="serif box-sub">table &amp; figure image blocks</text>
+
+  <!-- Arrow from Panel A variants to Single LLM Call -->
+  <line x1="766" y1="144" x2="808" y2="144" stroke="#3B6998" stroke-width="1.8" marker-end="url(#arr-blue)"/>
+
+  <rect x="812" y="104" width="280" height="80" rx="8" fill="#F4F1EA" stroke="#3B6998" stroke-width="1.4"/>
+  <text x="952" y="128" text-anchor="middle" class="serif box-title">Single Structured LLM Call</text>
+  <text x="952" y="146" text-anchor="middle" class="serif box-sub">Full matrix unrolling in one pass</text>
+  <text x="952" y="162" text-anchor="middle" class="serif annot">→ PeptideExtractionResult (prone to truncation)</text>
+
+  <!-- ==================== PANEL B: TWO-PASS FACTORED ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="28" y="218" width="1084" height="150" rx="12" fill="#FDF3E7" stroke="#C98236" stroke-width="1.3"/>
+    <rect x="44" y="230" width="320" height="24" rx="6" fill="#B87328"/>
+    <text x="204" y="246" text-anchor="middle" fill="#FFFFFF" class="serif pill-text">B)  Two-Pass Factored Extraction (Multimodal)</text>
+  </g>
+
+  <!-- B1: Block Split -->
+  <rect x="48" y="270" width="178" height="80" rx="8" fill="#FFFFFF" stroke="#C98236" stroke-width="1.2"/>
+  <text x="137" y="294" text-anchor="middle" class="serif box-title">Block Splitting</text>
+  <text x="137" y="312" text-anchor="middle" class="serif box-sub">Separate prose text</text>
+  <text x="137" y="328" text-anchor="middle" class="serif box-sub">from table image crops</text>
+
+  <line x1="226" y1="310" x2="258" y2="310" stroke="#B87328" stroke-width="1.8" marker-end="url(#arr-dark)"/>
+
+  <!-- B2: Pass 1 -->
+  <rect x="262" y="270" width="240" height="80" rx="8" fill="#FFFFFF" stroke="#C98236" stroke-width="1.2"/>
+  <text x="382" y="294" text-anchor="middle" class="serif box-title">Pass 1: Shared + Prose</text>
+  <text x="382" y="312" text-anchor="middle" class="serif box-sub">Extract paper-wide shared</text>
+  <text x="382" y="328" text-anchor="middle" class="serif box-sub">conditions &amp; prose-only entries</text>
+
+  <line x1="502" y1="310" x2="534" y2="310" stroke="#B87328" stroke-width="1.8" marker-end="url(#arr-dark)"/>
+
+  <!-- B3: Pass 2 -->
+  <rect x="538" y="270" width="248" height="80" rx="8" fill="#FFFFFF" stroke="#C98236" stroke-width="1.2"/>
+  <text x="662" y="294" text-anchor="middle" class="serif box-title">Pass 2: Per-Table Image</text>
+  <text x="662" y="312" text-anchor="middle" class="serif box-sub">1 independent VLM call per table</text>
+  <text x="662" y="328" text-anchor="middle" class="serif box-sub">(compact row-grouped schema)</text>
+
+  <line x1="786" y1="310" x2="818" y2="310" stroke="#B87328" stroke-width="1.8" marker-end="url(#arr-dark)"/>
+
+  <!-- B4: Deterministic Merge -->
+  <rect x="822" y="270" width="270" height="80" rx="8" fill="#F4F1EA" stroke="#C98236" stroke-width="1.4"/>
+  <text x="957" y="294" text-anchor="middle" class="serif box-title">Deterministic Merge</text>
+  <text x="957" y="312" text-anchor="middle" class="serif box-sub">Precedence: cell → row → table → shared</text>
+  <text x="957" y="328" text-anchor="middle" class="serif annot">Inherits [table_id] &amp; prose evidence spans</text>
+
+  <!-- ==================== PANEL C: MULTI-AGENT ORCHESTRATOR ==================== -->
+  <g filter="url(#shadow)">
+    <rect x="28" y="384" width="1084" height="312" rx="12" fill="#F1EEFA" stroke="#6C5BA7" stroke-width="1.6"/>
+    <rect x="44" y="396" width="445" height="24" rx="6" fill="#5B4B96"/>
+    <text x="266" y="412" text-anchor="middle" fill="#FFFFFF" class="serif pill-text">C)  Multi-Agent Orchestrated Extraction (Current Best Setup)</text>
+  </g>
+
+  <!-- C1: Stage 1 Scout -->
+  <rect x="48" y="446" width="196" height="170" rx="9" fill="#FFFFFF" stroke="#5B4B96" stroke-width="1.4"/>
+  <text x="146" y="471" text-anchor="middle" class="serif small-tag">STAGE 1</text>
+  <text x="146" y="492" text-anchor="middle" class="serif box-title">EntityScoutAgent</text>
+  <text x="146" y="514" text-anchor="middle" class="serif box-sub">Reads prose + scheme</text>
+  <text x="146" y="530" text-anchor="middle" class="serif box-sub">figures once; builds:</text>
+  <text x="146" y="554" text-anchor="middle" class="serif box-sub">• PeptideRegistry</text>
+  <text x="146" y="570" text-anchor="middle" class="serif box-sub">  (aliases → seq &amp; caps)</text>
+  <text x="146" y="592" text-anchor="middle" class="serif box-sub">• Shared Conditions</text>
+
+  <!-- Fan-out arrows from Scout to Stage 2A, 2B, 2C -->
+  <path d="M 244 531 L 266 531 L 266 468 L 288 468" fill="none" stroke="#5B4B96" stroke-width="1.6" marker-end="url(#arr-lav)"/>
+  <line x1="244" y1="531" x2="288" y2="531" stroke="#5B4B96" stroke-width="1.6" marker-end="url(#arr-lav)"/>
+  <path d="M 244 531 L 266 531 L 266 600 L 288 600" fill="none" stroke="#5B4B96" stroke-width="1.6" marker-end="url(#arr-lav)"/>
+
+  <!-- C2A: Prose Extractor -->
+  <rect x="292" y="434" width="246" height="64" rx="8" fill="#FFFFFF" stroke="#5B4B96" stroke-width="1.2"/>
+  <text x="415" y="456" text-anchor="middle" class="serif box-title">Stage 2A: ProseExtractorAgent</text>
+  <text x="415" y="474" text-anchor="middle" class="serif box-sub">Narrative-only entries conditioned</text>
+  <text x="415" y="489" text-anchor="middle" class="serif box-sub">on registry &amp; shared conditions</text>
+
+  <!-- C2B: Table Extractor -->
+  <rect x="292" y="505" width="246" height="64" rx="8" fill="#FFFFFF" stroke="#C98236" stroke-width="1.3"/>
+  <text x="415" y="527" text-anchor="middle" class="serif box-title">Stage 2B: TableExtractorAgent</text>
+  <text x="415" y="545" text-anchor="middle" class="serif box-sub">1 call/table image + footnotes;</text>
+  <text x="415" y="560" text-anchor="middle" class="serif box-sub">auto-splits large tables (≥60 cells)</text>
+
+  <!-- C2C: Figure Extractor -->
+  <rect x="292" y="576" width="246" height="68" rx="8" fill="#FFFFFF" stroke="#C98236" stroke-width="1.3"/>
+  <text x="415" y="598" text-anchor="middle" class="serif box-title">Stage 2C: FigureExtractorAgent</text>
+  <text x="415" y="616" text-anchor="middle" class="serif box-sub">2-step figure derendering (transcribe</text>
+  <text x="415" y="631" text-anchor="middle" class="serif box-sub">grid/points → extract phase/gel rows)</text>
+
+  <!-- Fan-in arrows from Stage 2 to Stage 3 Sandbox -->
+  <path d="M 538 466 L 560 466 L 560 537 L 582 537" fill="none" stroke="#2E7D67" stroke-width="1.6" marker-end="url(#arr-teal)"/>
+  <line x1="538" y1="537" x2="582" y2="537" stroke="#2E7D67" stroke-width="1.6" marker-end="url(#arr-teal)"/>
+  <path d="M 538 610 L 560 610 L 560 537" fill="none" stroke="#2E7D67" stroke-width="1.6"/>
+
+  <!-- C3: Stage 3 Chemistry Sandbox -->
+  <rect x="586" y="446" width="224" height="176" rx="9" fill="#E8F5F0" stroke="#2E7D67" stroke-width="1.5"/>
+  <text x="698" y="470" text-anchor="middle" class="serif small-tag" style="fill:#174A3B;">STAGE 3 · ZERO-LLM</text>
+  <text x="698" y="491" text-anchor="middle" class="serif box-title">Chemistry Sandbox</text>
+  <text x="698" y="514" text-anchor="middle" class="serif box-sub">• Alias &amp; cap/cyclic splitting</text>
+  <text x="698" y="532" text-anchor="middle" class="serif box-sub">• MW-based mg/ml conversion</text>
+  <text x="698" y="550" text-anchor="middle" class="serif box-sub">• Mixture &amp; default imputation</text>
+  <text x="698" y="568" text-anchor="middle" class="serif box-sub">• Detection-method scan</text>
+  <text x="698" y="586" text-anchor="middle" class="serif box-sub">• Cross-pass dedup &amp; subsumption</text>
+  <text x="698" y="608" text-anchor="middle" class="serif annot">Deterministic validation</text>
+
+  <!-- Arrow Sandbox -> Final Output -->
+  <line x1="810" y1="500" x2="852" y2="500" stroke="#2E7D67" stroke-width="1.8" marker-end="url(#arr-teal)"/>
+
+  <!-- C4: Grounded Output -->
+  <rect x="856" y="452" width="236" height="94" rx="9" fill="#F4F1EA" stroke="#2E7D67" stroke-width="1.6"/>
+  <text x="974" y="479" text-anchor="middle" class="serif box-title">Grounded PeptideEntry</text>
+  <text x="974" y="498" text-anchor="middle" class="serif box-sub">17+ normalized fields +</text>
+  <text x="974" y="514" text-anchor="middle" class="serif box-sub">per-field node-ID evidence_span</text>
+  <text x="974" y="533" text-anchor="middle" class="serif annot">+ AgenticExtractionTrace</text>
+
+  <!-- C5: Optional Reviewer <-> Refiner Loop -->
+  <rect x="856" y="570" width="236" height="78" rx="9" fill="#FFFFFF" stroke="#6C5BA7" stroke-width="1.3" stroke-dasharray="5,3"/>
+  <text x="974" y="592" text-anchor="middle" class="serif box-title">Stage 4 (Optional): Review Loop</text>
+  <text x="974" y="610" text-anchor="middle" class="serif box-sub">ReviewerAgent ↔ RefinerAgent</text>
+  <text x="974" y="626" text-anchor="middle" class="serif box-sub">(minimal JSON patch, off by default)</text>
+
+  <!-- Dashed arrows for optional loop -->
+  <path d="M 810 595 L 852 595" fill="none" stroke="#6C5BA7" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#arr-lav)"/>
+  <path d="M 974 648 L 974 674 L 698 674 L 698 626" fill="none" stroke="#6C5BA7" stroke-width="1.4" stroke-dasharray="4,3" marker-end="url(#arr-lav)"/>
+  <text x="836" y="668" text-anchor="middle" class="serif annot">patch re-validated in sandbox</text>
+</svg>
