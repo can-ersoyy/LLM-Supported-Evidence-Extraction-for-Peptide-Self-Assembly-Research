@@ -30,7 +30,7 @@ are embedded within unstructured prose, tables, figures, captions, and supplemen
 
 1. **Automated Literature Retrieval**: Query scientific APIs (NCBI PubMed/PMC, Scopus, Europe PMC, OpenAlex) for primary literature on 4–20mer peptide self-assembly.
 2. **Abstract-Level Relevance Screening**: LLM-screen titles/abstracts before downloading full texts, saving bandwidth, storage, and tokens.
-3. **Structured Document Parsing**: Parse JATS XML (PMC) and PDFs (via GROBID → TEI XML) into one unified, addressable node tree.
+3. **Structured Document Parsing**: Parse JATS XML (PMC) and PDFs (**prefer MinerU**, `pdf_backend: mineru`, cached in `data/cache/mineru/`; legacy GROBID → TEI XML is only for older comparisons) into one unified, addressable node tree.
 4. **LLM-Based Structured Extraction**: Extract normalized `PeptideEntry` records with schema-constrained outputs (single-pass, factored, direct-PDF, or multi-agent), each grounded in node-ID evidence spans.
 5. **Evaluation & Benchmarking**: Score extractions reference-free (completeness, groundedness) and against the golden dataset (precision/recall/F1, PeptideMiner protocol, audit-adjusted).
 6. **Unified Curation Database**: Maintain an auditable SQLite database (SQLModel + Alembic) of papers, screening verdicts, contents, extracted entries, evaluations, audits, and experiment runs.
@@ -65,7 +65,7 @@ flowchart TD
     end
 
     subgraph S4["4. Parsing & Extraction"]
-        PC -->|"parse_document (JATS / GROBID TEI)"| TREE["Unified Node Tree<br/>(sec / p / s / table / fig)"]
+        PC -->|"parse_document (JATS / MinerU / legacy GROBID TEI)"| TREE["Unified Node Tree<br/>(sec / p / s / table / fig)"]
         TREE -->|"to_llm_string / to_llm_blocks"| EXT["run_peptide_extraction<br/>(extraction.py / agentic/)"]
         PC -->|"direct_pdf"| EXT
         EXT --> PE[("PeptideEntry (extraction_mode: llm)")]
@@ -113,7 +113,8 @@ project/
 │   ├── pipeline.py                # Step orchestrators (search, relevance, fetch, extraction, evaluation, ...)
 │   ├── providers.py               # NCBIProvider, ScopusProvider, EuropePMCProvider, OpenAlexProvider, SemanticScholarProvider
 │   ├── parsers.py                 # JATS/TEI/PDF → Node tree (Root/Section/Paragraph/Sentence/Table/Image), GrobidClient
-│   ├── table_renderer.py          # PyMuPDF cropping of PDF tables/figures from GROBID coords
+│   ├── mineru_parser.py           # Preferred PDF backend: MinerU 4.x (`docvortex.middle`) JSON → Node tree (`data/cache/mineru/`)
+│   ├── table_renderer.py          # PyMuPDF cropping of PDF tables/figures from MinerU/GROBID coords
 │   ├── llm.py                     # LLMController, get_chat_model (Google / Ollama / OpenRouter / OpenAI)
 │   ├── loop_guard.py              # Repetition-loop detection for streamed Ollama output
 │   ├── relevance.py               # Abstract screening (screen_papers, bulk_screen_papers)
@@ -205,7 +206,7 @@ uv run pytest --cov=peptide_extractor
 > **Maintainer's machine**: the environment lives in a Distrobox container named `idp-dev`. If `uv` or the `.venv` is
 > missing in your shell, check whether you are already inside it (`cat /run/.containerenv` shows `name="idp-dev"`);
 > if not, prefix commands with `distrobox enter idp-dev --`. Other machines don't need Distrobox.
-> GROBID from inside `idp-dev` (no Docker/Podman there): `distrobox-host-exec podman-compose up -d grobid`.
+> **PDF parsing**: Always use **MinerU** (`pdf_backend: mineru`, cached in `data/cache/mineru/`) for new runs and experiments. Legacy GROBID is only needed when reproducing older baselines (`distrobox-host-exec podman-compose up -d grobid` from inside `idp-dev`).
 
 ### 5.2 Running the pipeline
 
@@ -275,6 +276,7 @@ Active work (see `docs/project_notes/experiment_harness.md` §10–11, `docs/per
 >    - Target oligopeptides are 4–20 residues (benchmark data may include di-/tri-peptides).
 >    - Keep $N$-/$C$-terminal modifications separate from the sequence itself.
 > 8. **Ground LLM Extractions in Evidence**: every extracted `PeptideEntry` must carry an `evidence_span` pointing to node IDs (section / paragraph / sentence / table / figure) in the parsed paper, for full auditability.
+> 9. **Use MinerU for PDF Parsing**: set `pdf_backend: mineru` in all new experiment specs and runs (middle JSON cached in `data/cache/mineru/`). Do not default new work to legacy GROBID.
 
 ---
 

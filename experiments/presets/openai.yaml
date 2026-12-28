@@ -4,7 +4,7 @@
 # Same pipeline choices as presets/gemini.yaml; only the models differ. Not run yet: no
 # F1 / cost numbers. Smoke-check it on 2 papers before a dev10 run.
 #
-#   Needs:   OPENAI_API_KEY in .env, GROBID running (docker compose up -d grobid)
+#   Needs:   OPENAI_API_KEY in .env (new specs: set `pdf_backend: mineru`; legacy preset default uses GROBID)
 #            (GOOGLE_API_KEY only if you set audit: true or move a role back to Gemini)
 #   Run:     uv run python -m peptide_extractor.cli experiment run experiments/presets/openai.yaml --corpus smoke2
 #   Cost:    add the model to experiments/prices.yaml first, otherwise cost shows as "-"

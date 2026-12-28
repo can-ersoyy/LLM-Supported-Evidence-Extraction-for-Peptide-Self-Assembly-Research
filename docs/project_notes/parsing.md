@@ -1,6 +1,6 @@
 # Document Parsing, Node Tree & Multimodal Input Construction
 
-`src/peptide_extractor/parsers.py` and `src/peptide_extractor/table_renderer.py` convert heterogeneous scientific publications (**JATS XML**, **TEI XML**, and **scholarly PDFs**) into a single, citation-grounded hierarchical representation. This ensures that downstream LLM prompts and grounding evaluators operate identically regardless of source format.
+`src/peptide_extractor/parsers.py`, `src/peptide_extractor/mineru_parser.py`, and `src/peptide_extractor/table_renderer.py` convert heterogeneous scientific publications (**scholarly PDFs**, **JATS XML**, and **TEI XML**) into a single, citation-grounded hierarchical representation. This ensures that downstream LLM prompts and grounding evaluators operate identically regardless of source format.
 
 ---
 
@@ -8,14 +8,16 @@
 
 ```mermaid
 flowchart LR
+    PDF["Scholarly PDF\n(bytes or path)"] -->|"MinerU 4.x (preferred)\n(data/cache/mineru/)"| MIN["mineru_middle_json_to_tree()"]
+    PDF -.->|"GrobidClient (legacy)\n(/api/processFulltextDocument)"| TEI
     JATS["JATS XML\n(PubMed Central)"] --> PXML["parse_xml()"]
     TEI["TEI XML\n(GROBID output)"] --> PXML
-    PDF["Scholarly PDF\n(bytes or path)"] -->|"GrobidClient\n(/api/processFulltextDocument)"| TEI
 
-    PXML --> TREE["RootNode Tree\n(Section / Paragraph / Table / Image)"]
+    MIN --> TREE["RootNode Tree\n(Section / Paragraph / Table / Image)"]
+    PXML --> TREE
     TREE -->|"add_sentences()\n(spaCy en_core_sci_sm)"| STREE["Sentence-Segmented\nRootNode Tree"]
 
-    PDF -->|"crop_tables_from_pdf()\ncrop_figures_from_pdf()"| CROP["Attach PNG image_bytes\nvia GROBID coords"]
+    PDF -->|"crop_tables_from_pdf()\ncrop_figures_from_pdf()"| CROP["Attach PNG image_bytes\nvia MinerU/GROBID coords"]
     CROP --> STREE
 
     STREE -->|"to_llm_string()"| STR["Indented Citation-Tagged\nText String"]
@@ -26,13 +28,13 @@ flowchart LR
 
 `parse_document(content, format="auto", ...)` resolves the input format automatically:
 1. **`is_pdf(content)`**: Returns `True` if `bytes` start with `b"%PDF"`, `Path` ends with `.pdf`, or `str` points to an existing `.pdf` file.
-   - Calls `pdf_to_tei_xml()`, which connects to a running **GROBID** REST service (`GROBID_URL`, default `http://localhost:8070`, `backend="grobid"`, with configurable `max_retry` and `retry_timeout`).
-   - When `crop_pdf_tables=True` or `crop_pdf_images=True`, passes `tei_coordinates=["figure"]` to GROBID so every table and figure element includes PDF page bounding-box coordinates (`coords`).
+   - **Preferred — MinerU (`backend="mineru"`)**: calls `load_or_fetch_mineru_json()` + `mineru_middle_json_to_tree()` (`src/peptide_extractor/mineru_parser.py`). Looks up cached `docvortex.middle` JSON in `MINERU_CACHE_DIR` (default `data/cache/mineru/<sha256>.json`); for uncached PDFs, invokes `MINERU_URL` (HTTP `/v1/file_parse`) or `MINERU_BIN` (CLI `mineru parse ... -f middle_json --tier basic`).
+   - **Legacy — GROBID (`backend="grobid"`)**: calls `pdf_to_tei_xml()`, which connects to a running **GROBID** REST service (`GROBID_URL`, default `http://localhost:8070`, with configurable `max_retry` and `retry_timeout`). When `crop_pdf_tables=True` or `crop_pdf_images=True`, passes `tei_coordinates=["figure"]` to GROBID so every table and figure element includes PDF page bounding-box coordinates (`coords`).
 2. **`is_tei_xml(raw_text)`**: Checks for `<TEI`, `<teiHeader`, or `http://www.tei-c.org/ns/1.0`.
 3. **Fallback (`"xml"`)**: Treated as JATS XML.
 
 > [!NOTE]
-> For Docker and standalone GROBID server setup instructions, see [grobid_setup.md](grobid_setup.md).
+> Use **MinerU** (`pdf_backend: mineru`) for all new runs and experiments. For legacy Docker and standalone GROBID server setup instructions, see [grobid_setup.md](grobid_setup.md).
 
 ---
 

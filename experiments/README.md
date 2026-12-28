@@ -9,7 +9,9 @@ Full reference: [`docs/project_notes/experiment_harness.md`](../docs/project_not
 
 ```bash
 alias pe="uv run python -m peptide_extractor.cli"     # from the project root (setup: main README)     
-docker compose up -d grobid                           # PDF parsing (localhost:8070)
+# Use `pdf_backend: mineru` (cached in data/cache/mineru/) for all new experiments.
+# Legacy GROBID is only needed to reproduce older presets as-is:
+# docker compose up -d grobid                         # PDF parsing (localhost:8070)
 
 pe experiment run experiments/presets/quickstart.yaml # 1. check the install: 2 papers, a few cents
 pe experiment run experiments/presets/gemini.yaml     # 2. the reference setup on dev10 (10 papers)

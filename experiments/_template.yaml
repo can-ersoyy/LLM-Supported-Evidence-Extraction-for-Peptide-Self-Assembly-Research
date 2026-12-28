@@ -17,7 +17,8 @@ hypothesis: >
 # corpus: dev10                 # override only what you need
 # repeats: 3
 
-# extraction:
+extraction:
+  pdf_backend: mineru           # preferred PDF parser (cached in data/cache/mineru/)
 #   agentic_config:
 #     table_gleaning_rounds: 1  # any AgenticExtractionConfig field (agentic/schemas.py)
 #

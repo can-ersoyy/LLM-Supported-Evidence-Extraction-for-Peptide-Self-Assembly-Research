@@ -13,10 +13,10 @@ A plain-language map of every feature, in the order a paper flows through the pi
 ### 0.1 Input preparation
 | Feature | What it does | Default |
 | :--- | :--- | :--- |
-| GROBID parsing | PDF → tree of sections/paragraphs/sentences with stable ids (`[sec-1/p-2/s-3]`); extracted rows cite these ids as evidence. | on |
+| MinerU parsing *(preferred)* | PDF → tree of sections/paragraphs/tables/figures with stable ids (`[sec-1/p-2/s-3]`) from `data/cache/mineru/` (`pdf_backend: mineru`); legacy GROBID is only for older comparisons. | on |
 | `tables_as_images` | Tables are sent as cropped images instead of flattened text (text tables lost their structure). | on |
 | `images_as_images` | Figures are sent as cropped images. | on |
-| Multi-panel crop fix | For captions with (a), (b), … panels, the crop is grown upward to include all panels (GROBID boxes often cover only the last panel). Code, always on (`table_renderer._extend_multi_panel_figure_top`). | on |
+| Multi-panel crop fix | For captions with (a), (b), … panels, the crop is grown upward to include all panels (bounding boxes often cover only the last panel). Code, always on (`table_renderer._extend_multi_panel_figure_top`). | on |
 
 ### 0.2 Agents (LLM calls)
 | Agent | What it does |

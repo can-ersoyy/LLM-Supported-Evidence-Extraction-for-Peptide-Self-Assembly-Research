@@ -40,7 +40,8 @@ relevance:
 fetch_fulltext:
   content_format: "xml"    # "xml": PMC full text (text + tables, no figure images).
                            # "pdf": open-access PDF via OpenAlex; gives the extraction table/figure images,
-                           #        but extracting PDFs needs GROBID running (docker compose up -d grobid).
+                           #        for PDFs, prefer MinerU (`pdf_backend: mineru`, cached in data/cache/mineru/).
+                           #        Legacy GROBID needs: docker compose up -d grobid.
                            #        Set extraction.content_format: pdf as well to extract from the PDFs.
 
 extraction:

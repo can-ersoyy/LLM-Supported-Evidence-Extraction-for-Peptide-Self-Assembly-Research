@@ -3,7 +3,7 @@
 # =====================================================================================
 # The current reference setup. Every new experiment should start from it (`base: gemini`).
 #
-#   Needs:   GOOGLE_API_KEY in .env, GROBID running (docker compose up -d grobid)
+#   Needs:   GOOGLE_API_KEY in .env (new specs: use `pdf_backend: mineru`; legacy preset default uses GROBID)
 #   Run:     uv run python -m peptide_extractor.cli experiment run experiments/presets/gemini.yaml
 #   Result:  dev10 condition F1 54.6 +- 2.5 (3 repeats, 15.12.2026), ~$0.055 per paper, ~6 min per repeat
 #            (the older '64.0' was a single lucky repeat; see notebooks/dev10.ipynb)

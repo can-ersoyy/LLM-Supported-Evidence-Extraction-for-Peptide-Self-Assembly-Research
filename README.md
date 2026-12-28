@@ -50,7 +50,8 @@
   - [Visualization Framework](docs/project_notes/providers_and_data.md#3-visualization-framework-visualizationpy)
 
 ### Further Setup Details (`docs/project_notes/`)
-- **[GROBID Setup & PDF Preprocessing Guide](docs/project_notes/grobid_setup.md)**: Docker/standalone setup for converting scholarly PDFs into TEI XML.
+- **[Document Parsing Guide (`parsing.md`)](docs/project_notes/parsing.md)**: Unified node tree, **MinerU** (preferred PDF backend), JATS XML, and legacy GROBID parsing.
+- **[GROBID Setup & PDF Preprocessing Guide](docs/project_notes/grobid_setup.md)**: Legacy Docker/standalone setup for converting scholarly PDFs into TEI XML (only needed for older comparisons).
 - **[Alembic Database Migration Guide](docs/project_notes/alembic_tutorial.md)**: Creating and applying SQLModel schema migrations.
 
 ## Setup
@@ -60,7 +61,8 @@
 | Tool | Why | Notes |
 | :--- | :--- | :--- |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python environment + dependencies | installs Python 3.10 (pinned in `.python-version`) by itself |
-| [Docker](https://docs.docker.com/get-docker/) (or Podman) | GROBID, the PDF → TEI XML parser | ~4 GB RAM for the container |
+| MinerU 4.x *(preferred for PDFs)* | PDF → `docvortex.middle` JSON parser (`pdf_backend: mineru`) | cached in `data/cache/mineru/` (optional `MINERU_BIN` or `MINERU_URL` for uncached PDFs) |
+| [Docker](https://docs.docker.com/get-docker/) (or Podman) *(legacy)* | GROBID, legacy PDF → TEI XML parser (only for older comparisons) | ~4 GB RAM for the container |
 | access to the private `idp-data` repository *(optional)* | `data/` submodule: golden dataset, shared database, experiment outputs | only for golden benchmarks / experiments; without it `data/` starts empty and fills itself |
 | [Ollama](https://ollama.com) *(optional)* | local models for the `hybrid_ollama` / `local_ollama` presets | `gemma4:26b` needs ~18 GB VRAM |
 
@@ -82,9 +84,13 @@ uv sync
 # 3. API keys
 cp .env.example .env            # then fill in the keys you need (table below)
 
-# 4. GROBID on localhost:8070 (used whenever a paper has no PMC XML)
-docker compose up -d grobid          # Podman: podman-compose up -d grobid
-curl -s localhost:8070/api/isalive   # -> true (the first start takes ~1 min)
+# 4. PDF parsing
+#    Preferred: MinerU (`pdf_backend: mineru`), middle JSON cached in data/cache/mineru/
+#    For uncached PDFs, set MINERU_BIN (path to MinerU CLI) or MINERU_URL (HTTP endpoint) in .env.
+#
+#    Legacy GROBID on localhost:8070 (only needed for older presets/comparisons without MinerU):
+# docker compose up -d grobid        # Podman: podman-compose up -d grobid
+# curl -s localhost:8070/api/isalive # -> true (the first start takes ~1 min)
 
 # 5. Database (data/peptide-extractor.db): a new empty one: create the tables, mark them up to date for Alembic
 #    (maintainers: uv run python data/sync_db.py pull fetches the shared one instead)
@@ -103,6 +109,7 @@ uv run python -m peptide_extractor.cli experiment run experiments/presets/quicks
 | `NCBI_API_KEY`, `SCOPUS_API_KEY`, `OPEN_ALEX_API_KEY` | `search`, `find_abstracts`, `fetch_fulltext` pipeline steps |
 | `OPENROUTER_API_KEY` | only when a config uses `provider: openrouter` |
 | `OPENAI_API_KEY` | only when a config uses `provider: openai` (e.g. `experiments/presets/openai.yaml`) |
+| `MINERU_BIN`, `MINERU_URL`, `MINERU_CACHE_DIR` *(optional)* | **MinerU** PDF parsing (`pdf_backend: mineru`): CLI binary, HTTP service URL, or custom cache dir (default `data/cache/mineru/`) |
 | `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_*` *(optional)* | storing full texts in Azure Blob Storage, and `data/sync_db.py`. Without them full texts are stored locally in `data/cache/xml/` and `data/cache/pdf/` |
 | `DATABASE_URL` *(optional)* | another database than `data/peptide-extractor.db` |
 
@@ -143,9 +150,9 @@ To use it for your own topic, change `search.queries` (NCBI syntax, e.g. `diphen
 > [!NOTE]
 > **Tables and figures as images need PDFs.** PMC XML (the default `fetch_fulltext.content_format: xml`) gives the
 > extraction the text and the table contents, but no figure images. With `content_format: pdf` the open-access PDF is
-> downloaded and parsed by GROBID (`docker compose up -d grobid`), and the table/figure crops are sent to the
-> table and figure agents. Without GROBID running, extraction of PDF papers fails (with a message saying so);
-> XML papers don't need GROBID.
+> downloaded and parsed — **prefer MinerU** (`pdf_backend: mineru`, cached in `data/cache/mineru/`, using `MINERU_BIN`
+> or `MINERU_URL` for uncached PDFs). Legacy GROBID (`docker compose up -d grobid`) is only needed for older
+> comparisons; XML papers don't need either PDF parser.
 
 ### 2. Run a Ready-Made Extraction Experiment
 

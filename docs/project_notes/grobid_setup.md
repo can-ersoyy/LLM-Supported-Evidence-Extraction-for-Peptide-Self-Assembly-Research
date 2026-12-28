@@ -1,10 +1,29 @@
-# GROBID Setup & PDF Preprocessing Guide
+# PDF Preprocessing Setup Guide (MinerU & Legacy GROBID)
 
-This document explains how to set up, configure, and use **GROBID** (GeneRation Of BIbliographic Data) for parsing academic PDFs into structured **TEI XML** and object trees within the `peptide_extractor` pipeline.
+> [!IMPORTANT]
+> **Prefer MinerU for all new work.** Set `pdf_backend: mineru` in new experiment specs and runs.
+> Middle JSON (`docvortex.middle`) is cached automatically in `data/cache/mineru/<sha256>.json` (override with `MINERU_CACHE_DIR`).
+> For uncached PDFs, set either `MINERU_URL` (HTTP endpoint) or `MINERU_BIN` (path to the MinerU 4.x CLI binary) in `.env`.
+> See [`mineru_parser.py`](../../src/peptide_extractor/mineru_parser.py) and [`parsing.md`](parsing.md).
+>
+> **GROBID** below is kept only for reproducing older baselines and A/B comparisons.
+
+This document explains how to set up, configure, and use **MinerU** (preferred) and legacy **GROBID** (GeneRation Of BIbliographic Data) for parsing academic PDFs into structured object trees within the `peptide_extractor` pipeline.
 
 ---
 
-## 1. Overview & Architecture
+## 0. Using MinerU (Preferred)
+
+1. **Cached mode (default for benchmark corpora):** ensure `data/cache/mineru/<sha256>.json` files are present (or point `MINERU_CACHE_DIR` at your cache directory).
+2. **Uncached PDFs:** configure one of:
+   - `MINERU_BIN=/path/to/mineru` — runs `<MINERU_BIN> parse <pdf> -o <cache_path> -f middle_json --tier basic`
+   - `MINERU_URL=http://localhost:<port>` — POSTs the PDF to `/v1/file_parse` (or `/file_parse` if already included) with `tier=basic` and `format=middle_json`.
+3. **In experiment specs:** add `pdf_backend: mineru` under `extraction:`.
+4. **In Python:** pass `backend="mineru"` to `parse_document(...)` (or `pdf_backend="mineru"` to `run_peptide_extraction(...)`).
+
+---
+
+## 1. Legacy GROBID Overview & Architecture
 
 Scientific full-text publications often exist only in PDF format when JATS XML is unavailable from PubMed Central (PMC). To provide a unified parsing representation for language models and evidence grounding, `peptide_extractor` maps both JATS XML and scholarly PDFs into a shared **Node Object Tree**:
 

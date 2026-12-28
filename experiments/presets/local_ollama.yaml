@@ -6,8 +6,9 @@
 # Lowest cost, but noticeably lower quality than the Gemini/hybrid presets (gemma misreads some
 # sequences). Use it to study local models, not as the default.
 #
-#   Needs:   GROBID, an Ollama server with gemma4:26b (see hybrid_ollama.yaml), and
+#   Needs:   Ollama server with gemma4:26b (see hybrid_ollama.yaml), and
 #            GOOGLE_API_KEY for the fallback (or set ollama_fallback: false for zero cloud calls)
+#            (new specs: set `pdf_backend: mineru`; legacy preset default uses GROBID)
 #   Run:     uv run python -m peptide_extractor.cli experiment run experiments/presets/local_ollama.yaml
 #   Result:  dev10 condition F1 ~0.48-0.51 (vs 0.58 all-Gemini), $0.03-0.08 per dev10 repeat (fallbacks only)
 #
